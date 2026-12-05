@@ -62,6 +62,27 @@ const SCHEME_MODEL = probabilityModel([1, 15]);
 const TOKEN_FREQUENCIES = [112, 112, 28, 28, 21, 14, 14];
 const tokenModels = new WeakMap();
 
+// The prefix order is part of the wire format. The last two entries swap the
+// separators in wiki titles so the text model sees more familiar word breaks.
+const URL_PREFIXES = [
+  "en.wikipedia.org/wiki/", "github.com/", "www.google.com/search?q=", "www.youtube.com/watch?v=", "youtu.be/",
+  "news.ycombinator.com/item?id=", "www.reddit.com/r/", "www.amazon.com/", "www.instagram.com/", "www.linkedin.com/",
+  "www.facebook.com/", "twitter.com/", "x.com/", "apps.apple.com/", "play.google.com/", "maps.google.com/",
+  "developer.mozilla.org/", "stackoverflow.com/questions/", "en.m.wikipedia.org/wiki/", "www.wikidata.org/wiki/",
+  "example.com/", "medium.com/", "www.nytimes.com/", "www.bbc.com/", "www.microsoft.com/", "docs.google.com/",
+  "support.google.com/", "www.apple.com/", "gist.github.com/", "commons.wikimedia.org/wiki/",
+  "en.wikipedia.org/wiki/", "en.m.wikipedia.org/wiki/"
+];
+const SWAPPED_PREFIX_START = 30;
+const PREFIX_RADIX = BigInt(URL_PREFIXES.length);
+
+function swapWordSeparators(text) {
+  // The template applies to path titles. Query and fragment spelling is literal.
+  const end = text.search(/[?#]/);
+  const path = end === -1 ? text : text.slice(0, end);
+  return path.replace(/[-_]/g, char => char === "-" ? "_" : "-") + (end === -1 ? "" : text.slice(end));
+}
+
 function tokenModel(history) {
   const base = suffixModelForHistory(history);
   if (!tokenModels.has(base)) {
@@ -307,6 +328,35 @@ export function encodeStatisticalUrl(url, adaptive, maxLength = Infinity) {
   return frame((decodeRadixInteger(body) << 1n) | BigInt(url.protocol === "https:"), adaptive ? ADAPTIVE_FORMAT : FIXED_FORMAT, maxLength);
 }
 
+export function encodePrefixedUrl(url, maxLength = Infinity) {
+  if (url.protocol !== "https:" || maxLength < 3) return null;
+  const text = url.href.slice(8);
+  let best = null;
+  const tryPack = (body, prefixIndex, format) => {
+    if (!body) return;
+    const rank = ((body * PREFIX_RADIX + BigInt(prefixIndex)) << 1n) | 1n;
+    const payload = encodeDenseStreamFragment(rank, format, maxLength);
+    if (payload) {
+      best = payload;
+      maxLength = payload.length - 1;
+    }
+  };
+  const bitBudget = () => denseBitBudget(maxLength) - Math.log2(URL_PREFIXES.length);
+  for (const [index, prefix] of URL_PREFIXES.entries()) {
+    if (!text.startsWith(prefix)) continue;
+    const literal = text.slice(prefix.length);
+    const tail = index < SWAPPED_PREFIX_START ? literal : swapWordSeparators(literal);
+    if (!tail || (index >= SWAPPED_PREFIX_START && tail === literal)) continue;
+
+    tryPack(packStream(tail, true, bitBudget()), index, STREAM_FORMAT);
+    for (const adaptive of [false, true]) {
+      const body = encodeSuffix(tail, adaptive, 1, bitBudget());
+      if (body) tryPack(decodeRadixInteger(body), index, adaptive ? ADAPTIVE_FORMAT : FIXED_FORMAT);
+    }
+  }
+  return best;
+}
+
 function decodeLegacyFrame(payload, maxCharacters) {
   if (!isLegacyStream(payload) || payload.length > maxCharacters || payload[1] === "A" || !isShareableCompact(payload)) {
     throw new Error("Invalid URL stream frame");
@@ -337,9 +387,22 @@ function unpackStream(packed, maxUrlBytes) {
 export function decodeStream(payload, maxCharacters, maxUrlBytes) {
   const dense = isDenseStreamFragment(payload);
   let { packed, format } = dense ? decodeDenseStreamFragment(payload, maxCharacters) : decodeLegacyFrame(payload, maxCharacters);
-  if (dense) {
-    if (packed & 1n) throw new Error("Unsupported dense stream flag");
-    packed >>= 1n;
+  const prefixed = dense && (packed & 1n) === 1n;
+  if (dense) packed >>= 1n;
+  if (prefixed) {
+    const prefixIndex = Number(packed % PREFIX_RADIX);
+    const prefix = URL_PREFIXES[prefixIndex];
+    const body = packed / PREFIX_RADIX;
+    let tail;
+    if (format === STREAM_FORMAT) {
+      const decoded = unpackStream(body, maxUrlBytes - prefix.length);
+      if (!decoded.startsWith("https://")) throw new Error("Invalid stream prefix scheme");
+      tail = decoded.slice(8);
+    } else tail = decodeSuffix(encodeRadixInteger(body), format === ADAPTIVE_FORMAT, 1);
+    if (!tail || 8 + prefix.length + tail.length > maxUrlBytes) throw new Error("Stream URL limit exceeded");
+    const original = prefixIndex < SWAPPED_PREFIX_START ? tail : swapWordSeparators(tail);
+    if (prefixIndex >= SWAPPED_PREFIX_START && original === tail) throw new Error("Noncanonical title separators");
+    return "https://" + prefix + original;
   }
   if (format === STREAM_FORMAT) return unpackStream(packed, maxUrlBytes);
   const scheme = packed & 1n ? "https://" : "http://";

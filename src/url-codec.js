@@ -5,7 +5,7 @@ import { decodeSuffix, encodeSuffix } from "./suffix-codec.js";
 import { decodeIdentifierSuffix, encodeIdentifierSuffix } from "./identifier-suffix.js";
 import { decodeCompactFragment, encodeCompactFragment, encodeExpandedCompactFragment, encodeHeaderCompactFragment } from "./compact-fragment.js";
 import { isCompactFragment } from "./output-encoding.js";
-import { decodeStream, encodeStatisticalUrl, encodeStream, isStreamPayload } from "./stream-codec.js";
+import { decodeStream, encodePrefixedUrl, encodeStatisticalUrl, encodeStream, isStreamPayload } from "./stream-codec.js";
 import { compress as compressHamr, decompress as decompressHamr } from "../vendor/ha.mr/docs/compress.js";
 
 const EXACT_PAYLOAD_PATTERN = /^([A-Za-z0-9_~-]+)(?:(\.{1,2})([A-Za-z0-9_~-]+))?$/;
@@ -18,7 +18,8 @@ const COMPACT_ENCODERS = [
 const STREAM_ENCODERS = [
   ["urlStream", encodeStream],
   ["fixedUrl", (url, limit) => encodeStatisticalUrl(url, false, limit)],
-  ["adaptiveUrl", (url, limit) => encodeStatisticalUrl(url, true, limit)]
+  ["adaptiveUrl", (url, limit) => encodeStatisticalUrl(url, true, limit)],
+  ["prefixedUrl", encodePrefixedUrl]
 ];
 const publicError = (code, message) => new MetaCodecError(code, message);
 

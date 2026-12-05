@@ -491,10 +491,11 @@ So the public selector in [`url-codec.js`](src/url-codec.js) does not pick one u
 | `urlStream` | Whole-URL arithmetic stream with dictionary entries, back-references, and packed identifiers. |
 | `fixedUrl` | Fixed statistical model over the hostname and the rest of the serialized URL. |
 | `adaptiveUrl` | Whole-URL statistical model that learns from the current URL. |
+| `prefixedUrl` | Packs a common HTTPS authority or route as a small index and compresses the remaining text. |
 
 Not every candidate is available for every input or mode. The public selector keeps the earlier candidate on an equal raw length; the compact header rule has the sharing-related exception above. This is a search over the implemented strategies, not proof of a mathematically optimal encoding.
 
-Whole-URL streams can also use a shorter fragment format. A final hyphen and at least one compact punctuation digit identify it, and the fragment rank identifies the codec.
+Whole-URL streams can use a dense fragment that needs only a final hyphen and at least one compact punctuation digit. The rank carries the codec and optional route index. Prefix entries contain only common hosts or fixed route text. For Wikipedia titles, the encoder also tries swapping hyphens and underscores in the path so the statistical model can use the spelling it predicts better. The decoder undoes the swap and preserves the query and fragment verbatim.
 
 </details>
 
