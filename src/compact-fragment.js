@@ -111,7 +111,7 @@ function rankExpanded(payload) {
   return (rank << 3n) | (prefixLength === 2 ? 6n : 2n);
 }
 
-function isShareableCompact(payload) {
+export function isShareableCompact(payload) {
   // The confirmation prefix must not collide with a fragment directive. Entity
   // syntax can be decoded by Markdown or HTML link renderers.
   return !payload.startsWith(":") && !payload.startsWith("~:") && !payload.includes(":~:") && !/&[A-Za-z0-9]+;/.test(payload);

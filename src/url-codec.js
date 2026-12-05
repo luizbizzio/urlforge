@@ -5,6 +5,7 @@ import { decodeSuffix, encodeSuffix } from "./suffix-codec.js";
 import { decodeIdentifierSuffix, encodeIdentifierSuffix } from "./identifier-suffix.js";
 import { decodeCompactFragment, encodeCompactFragment, encodeExpandedCompactFragment, encodeHeaderCompactFragment } from "./compact-fragment.js";
 import { isCompactFragment } from "./output-encoding.js";
+import { decodeStream, encodeStatisticalUrl, encodeStream, isStreamPayload } from "./stream-codec.js";
 import { compress as compressHamr, decompress as decompressHamr } from "../vendor/ha.mr/docs/compress.js";
 
 const EXACT_PAYLOAD_PATTERN = /^([A-Za-z0-9_~-]+)(?:(\.{1,2})([A-Za-z0-9_~-]+))?$/;
@@ -13,6 +14,11 @@ const META_ALPHABET_ARRAY = [...META_DATA_ALPHABET];
 const COMPACT_ENCODERS = [
   ["compactFragment", encodeCompactFragment],
   ["expandedCompactFragment", encodeExpandedCompactFragment]
+];
+const STREAM_ENCODERS = [
+  ["urlStream", encodeStream],
+  ["fixedUrl", (url, limit) => encodeStatisticalUrl(url, false, limit)],
+  ["adaptiveUrl", (url, limit) => encodeStatisticalUrl(url, true, limit)]
 ];
 const publicError = (code, message) => new MetaCodecError(code, message);
 
@@ -154,6 +160,15 @@ export function compressBestUrl(input, mode = "auto") {
       candidates.push(selected);
     }
   }
+  if (mode !== "hamr") {
+    for (const [name, encode] of STREAM_ENCODERS) {
+      const payload = encode(url, Math.min(selected.payload.length - 1, limit));
+      if (payload) {
+        selected = { name, family: "forge", representation: name, payload };
+        candidates.push(selected);
+      }
+    }
+  }
   if (selected.payload.length > limit) throw publicError("ENCODED_PAYLOAD_TOO_LARGE", "Compressed payload exceeds the character limit.");
   return {
     payload: selected.payload,
@@ -168,6 +183,11 @@ export function compressBestUrl(input, mode = "auto") {
 
 export function tryDecompress(payload) {
   try {
+    if (isStreamPayload(payload)) {
+      const url = decodeStream(payload, META_LIMITS.maxPayloadCharacters, META_LIMITS.maxDecompressedUrlBytes);
+      if (parseMetaInput(url).href !== url) throw publicError("INVALID_URL", "The decoded URL is not in serialized form.");
+      return { ok: true, value: url, error: null };
+    }
     if (isCompactFragment(payload)) payload = decodeCompactFragment(payload, META_LIMITS.maxPayloadCharacters);
     if (!isExactPayload(payload)) return tryLegacy(payload);
     return { ok: true, value: decompressExact(payload), error: null };

@@ -488,6 +488,9 @@ So the public selector in [`url-codec.js`](src/url-codec.js) does not pick one u
 | `compactFragment` | 76-symbol enumerative wrapper. |
 | `expandedCompactFragment` | 79-symbol wrapper. |
 | `headerCompactFragment` | Specialized ha.mr HTTPS header wrapper. |
+| `urlStream` | Whole-URL arithmetic stream with dictionary entries, back-references, and packed identifiers. |
+| `fixedUrl` | Fixed statistical model over the hostname and the rest of the serialized URL. |
+| `adaptiveUrl` | Whole-URL statistical model that learns from the current URL. |
 
 Not every candidate is available for every input or mode. The public selector keeps the earlier candidate on an equal raw length; the compact header rule has the sharing-related exception above. This is a search over the implemented strategies, not proof of a mathematically optimal encoding.
 

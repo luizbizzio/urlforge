@@ -1,0 +1,317 @@
+import { decodeArithmeticWithResolver, encodeArithmeticWithResolver } from "./codec.js";
+import { isShareableCompact } from "./compact-fragment.js";
+import { BASE64URL_ALPHABET, COMPACT_FRAGMENT_MARKERS, EXPANDED_FRAGMENT_MARKERS, SAFE_FRAGMENT_ALPHABET, decodeRadixInteger, encodeRadixInteger } from "./output-encoding.js";
+import { SUFFIX_END, SUFFIX_HISTORY_START, suffixSymbolAt } from "./suffix-context.js";
+import { decodeSuffix, encodeSuffix, suffixModelForHistory } from "./suffix-codec.js";
+
+const WIRE_ALPHABET = SAFE_FRAGMENT_ALPHABET + "." + COMPACT_FRAGMENT_MARKERS + EXPANDED_FRAGMENT_MARKERS;
+const FALLBACK_ALPHABET = WIRE_ALPHABET.replace(/[&:]/g, "");
+const BITS_PER_DIGIT = Math.log2(WIRE_ALPHABET.length);
+const STREAM_ENDINGS = "+=";
+const ADAPTIVE_ENDINGS = "$@";
+const FIXED_ENDINGS = "/&";
+const FRAME_ENDINGS = STREAM_ENDINGS + ADAPTIVE_ENDINGS + FIXED_ENDINGS;
+const START = SUFFIX_HISTORY_START.charCodeAt(0);
+const INITIAL_HISTORY = (START << 14) | (START << 7) | START;
+const LITERAL_OFFSET = 33;
+const COPY = SUFFIX_END + 1;
+const DICTIONARY = COPY + 1;
+const FIRST_PACKED = DICTIONARY + 1;
+const PACKED_ALPHABETS = [
+  BASE64URL_ALPHABET, "abcdefghijklmnopqrstuvwxyz0123456789-_",
+  "0123456789abcdef", "0123456789ABCDEF", "0123456789"
+];
+const MAX_NUMBER = 65536;
+const MATCH_ATTEMPTS = 12;
+
+// Order is part of the wire format. Entries can match anywhere in the URL.
+const WORDS = [
+  "www.", "example.com/", "github.com/", "en.wikipedia.org/wiki/", "www.google.com/", "www.youtube.com/",
+  "news.ycombinator.com/", "reddit.com/", "docs.example.com/", "api.example.com/", "shop.example.com/",
+  ".com/", ".org/", ".net/", ".co.uk/", ".github.io/", ".gov/", ".edu/",
+  "/blob/main/", "/commit/", "/pull/", "/issues/", "/releases/", "/wiki/", "/articles/", "/products/",
+  "/organizations/", "/resources/", "/images/", "/events/", "/archive/", "/users/", ".html", ".aspx",
+  "search?q=", "watch?v=", "redirect_uri=", "client_id=", "X-Amz-Signature=", "X-Amz-Credential=",
+  "utm_source=", "utm_medium=", "utm_campaign=", "utm_content=", "X-Signature=", "X-Expires=", "X-Credential=",
+  "&source=", "&page=", "&limit=", "&language=", "&locale=", "#comments", "https%3A%2F%2F", "http%3A%2F%2F"
+];
+const wordsByInitial = new Map();
+for (const [index, word] of WORDS.entries()) {
+  if (!wordsByInitial.has(word[0])) wordsByInitial.set(word[0], []);
+  wordsByInitial.get(word[0]).push({ word, index });
+}
+
+function probabilityModel(frequencies) {
+  let total = 0;
+  const starts = frequencies.map(frequency => {
+    const start = total;
+    total += frequency;
+    return start;
+  });
+  return { frequencies, starts, total, symbolAt: suffixSymbolAt };
+}
+
+const uniformModel = size => probabilityModel(Array(size).fill(1));
+const WORD_MODEL = uniformModel(WORDS.length);
+const PACKED_MODELS = PACKED_ALPHABETS.map(alphabet => uniformModel(alphabet.length));
+// Base-16 integers mark each continuation in the high bit of the symbol.
+const INTEGER_MODEL = probabilityModel(Array.from({ length: 32 }, (_, symbol) => symbol < 16 ? 4 : 1));
+const SCHEME_MODEL = probabilityModel([1, 15]);
+const TOKEN_FREQUENCIES = [112, 112, 28, 28, 21, 14, 14];
+const tokenModels = new WeakMap();
+
+function tokenModel(history) {
+  const base = suffixModelForHistory(history);
+  if (!tokenModels.has(base)) {
+    tokenModels.set(base, probabilityModel([...base.frequencies, ...TOKEN_FREQUENCIES]));
+  }
+  return tokenModels.get(base);
+}
+
+function updateHistory(history, charCode) {
+  return ((history & 0x3fff) << 7) | charCode;
+}
+
+function addInteger(tokens, value) {
+  while (value >= 16) {
+    tokens.push(16 | (value & 15));
+    value >>>= 4;
+  }
+  tokens.push(value);
+}
+
+const symbolCost = (model, symbol) => Math.log2(model.total / model.frequencies[symbol]);
+function integerCost(value) {
+  let cost = symbolCost(INTEGER_MODEL, value & 15);
+  while (value >= 16) {
+    cost += symbolCost(INTEGER_MODEL, 16);
+    value >>>= 4;
+  }
+  return cost;
+}
+
+function findRepeats(text) {
+  const recent = new Map(), previous = new Int32Array(text.length).fill(-1);
+  for (let position = 0; position + 4 <= text.length; position++) {
+    const key = text.slice(position, position + 4);
+    previous[position] = recent.get(key) ?? -1;
+    recent.set(key, position);
+  }
+  const nextRepeat = new Uint32Array(text.length + 1).fill(text.length);
+  for (let position = text.length - 8; position >= 0; position--) {
+    const match = previous[position];
+    nextRepeat[position] = match >= 0 && text.startsWith(text.slice(position, position + 8), match)
+      ? position : nextRepeat[position + 1];
+  }
+  return { previous, nextRepeat };
+}
+
+function plan(text, secure) {
+  let history = INITIAL_HISTORY;
+  const literalCosts = new Float64Array(text.length + 1);
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    literalCosts[i + 1] = literalCosts[i] + symbolCost(tokenModel(history), code - LITERAL_OFFSET);
+    history = updateHistory(history, code);
+  }
+
+  const tokens = [Number(secure)], { previous, nextRepeat } = findRepeats(text);
+  const tokenCosts = tokenModel(history);
+  const copyCost = symbolCost(tokenCosts, COPY), wordCost = symbolCost(tokenCosts, DICTIONARY) + Math.log2(WORDS.length);
+  const packedCosts = PACKED_ALPHABETS.map((_, kind) => symbolCost(tokenCosts, FIRST_PACKED + kind));
+  const runEnds = PACKED_ALPHABETS.map(() => 0);
+  for (let position = 0; position < text.length;) {
+    let best = { length: 1, saving: 0, symbols: [text.charCodeAt(position) - LITERAL_OFFSET] };
+    const consider = (length, cost, symbols) => {
+      const saving = literalCosts[position + length] - literalCosts[position] - cost;
+      if (saving > best.saving) best = { length, saving, symbols };
+    };
+    for (const { word, index } of wordsByInitial.get(text[position]) ?? []) {
+      if (text.startsWith(word, position)) consider(word.length, wordCost, [DICTIONARY, index]);
+    }
+
+    const remaining = text.length - position;
+    if (remaining >= 4) {
+      let match = previous[position];
+      for (let attempt = 0; match >= 0 && attempt < MATCH_ATTEMPTS; attempt++) {
+        const distance = position - match;
+        let length = 4;
+        while (length < remaining && text[position + length] === text[match + length]) length++;
+        const cost = copyCost + integerCost(distance - 1) + integerCost(length - 4);
+        if (literalCosts[position + length] - literalCosts[position] - cost > best.saving) {
+          const symbols = [COPY];
+          addInteger(symbols, distance - 1);
+          addInteger(symbols, length - 4);
+          consider(length, cost, symbols);
+        }
+        if (length === remaining) break;
+        match = previous[match];
+      }
+    }
+
+    // Bucket similar bytes together so random identifiers pay only for their alphabet.
+    for (const [kind, alphabet] of PACKED_ALPHABETS.entries()) {
+      if (runEnds[kind] <= position) {
+        let end = position;
+        while (end < text.length && alphabet.includes(text[end])) end++;
+        runEnds[kind] = end;
+      }
+      // A packed run can stop before a copy even when both use the same alphabet.
+      const length = Math.min(runEnds[kind], nextRepeat[position + 1]) - position;
+      if (length < 6) continue;
+      const cost = packedCosts[kind] + integerCost(length - 6) + length * Math.log2(alphabet.length);
+      if (literalCosts[position + length] - literalCosts[position] - cost <= best.saving) continue;
+      const symbols = [FIRST_PACKED + kind];
+      addInteger(symbols, length - 6);
+      for (let i = 0; i < length; i++) symbols.push(alphabet.indexOf(text[position + i]));
+      consider(length, cost, symbols);
+    }
+
+    for (const symbol of best.symbols) tokens.push(symbol);
+    position += best.length;
+  }
+  tokens.push(SUFFIX_END);
+  return tokens;
+}
+
+// The arithmetic coder asks for the next model after each symbol. Advance the
+// same state on encode and decode, including the text written by each copy.
+function streamResolver(maxUrlBytes) {
+  const values = [];
+  let history = INITIAL_HISTORY;
+  let scheme, limit, field = "scheme", value = 0, shift = 0, distance, kind, remaining;
+  function emit(code) {
+    if (values.length >= limit) throw new Error("Stream URL limit exceeded");
+    values.push(code);
+    history = updateHistory(history, code);
+  }
+  function emitWord(word) {
+    for (let i = 0; i < word.length; i++) emit(word.charCodeAt(i));
+  }
+  return {
+    model(previous) {
+      if (previous === 256) return SCHEME_MODEL;
+      if (field === "scheme") {
+        scheme = previous === 1 ? "https://" : "http://";
+        limit = maxUrlBytes - scheme.length;
+        if (limit < 0) throw new Error("Stream URL limit exceeded");
+        field = "token";
+      } else if (field === "token") {
+        if (previous < SUFFIX_END) emit(previous + LITERAL_OFFSET);
+        else if (previous === COPY) field = "distance";
+        else if (previous === DICTIONARY) field = "word";
+        else {
+          field = "packedLength";
+          kind = previous - FIRST_PACKED;
+        }
+      } else if (field === "word") {
+        emitWord(WORDS[previous]);
+        field = "token";
+      } else if (field === "packed") {
+        emit(PACKED_ALPHABETS[kind].charCodeAt(previous));
+        if (--remaining === 0) field = "token";
+      } else {
+        value += (previous & 15) * 2 ** shift;
+        if (value >= MAX_NUMBER || shift >= 16) throw new Error("Invalid stream integer");
+        if (previous & 16) {
+          shift += 4;
+          return INTEGER_MODEL;
+        }
+        if (shift && previous === 0) throw new Error("Noncanonical stream integer");
+        if (field === "distance") {
+          distance = value + 1;
+          if (distance > values.length) throw new Error("Invalid stream copy distance");
+          field = "copyLength";
+        } else if (field === "copyLength") {
+          const length = value + 4;
+          if (length > limit - values.length) throw new Error("Stream URL limit exceeded");
+          for (let i = 0; i < length; i++) emit(values[values.length - distance]);
+          field = "token";
+        } else {
+          remaining = value + 6;
+          if (remaining > limit - values.length) throw new Error("Stream URL limit exceeded");
+          field = "packed";
+        }
+        value = shift = 0;
+      }
+      if (field === "token") return tokenModel(history);
+      if (field === "word") return WORD_MODEL;
+      if (field === "packed") return PACKED_MODELS[kind];
+      return INTEGER_MODEL;
+    },
+    url() {
+      return scheme + new TextDecoder().decode(Uint8Array.from(values));
+    }
+  };
+}
+
+// Legacy compact headers reject a leading zero digit on multi-digit bodies.
+// The same ending with that reserved digit identifies stream format v1.
+export function isStreamPayload(payload) {
+  return typeof payload === "string" && payload.length >= 3 && payload[0] === "A" && FRAME_ENDINGS.includes(payload.at(-1));
+}
+
+function frame(packed, endings) {
+  const payload = "A" + encodeRadixInteger(packed, WIRE_ALPHABET) + endings[0];
+  if (isShareableCompact(payload)) return payload;
+  // Without ampersand or colon, the fragment cannot contain an HTML entity or
+  // a browser text-fragment directive.
+  return "A" + encodeRadixInteger(packed, FALLBACK_ALPHABET) + endings[1];
+}
+
+export function encodeStream(url, maxLength = Infinity) {
+  if (maxLength < 3) return null;
+  const text = url.href.slice(url.protocol.length + 2);
+  if (!/^[\x21-\x7e]+$/.test(text)) return null;
+  // Reserve two frame characters. The leading bit is accounted for by taking
+  // the floor of the radix capacity, since the integer starts at 2 ** bits.
+  const maxBits = Math.floor((maxLength - 2) * BITS_PER_DIGIT);
+  const bits = encodeArithmeticWithResolver(plan(text, url.protocol === "https:"), streamResolver(url.href.length).model, maxBits);
+  if (!bits) return null;
+  // A leading one preserves zeroes at the beginning of the arithmetic stream.
+  let packed = 1n;
+  for (let start = 0; start < bits.length; start += 24) {
+    const end = Math.min(start + 24, bits.length);
+    let block = 0;
+    for (let i = start; i < end; i++) block = block * 2 + bits[i];
+    packed = (packed << BigInt(end - start)) | BigInt(block);
+  }
+  const payload = frame(packed, STREAM_ENDINGS);
+  return payload.length <= maxLength ? payload : null;
+}
+
+export function encodeStatisticalUrl(url, adaptive, maxLength = Infinity) {
+  if (maxLength < 3) return null;
+  const maxBits = Math.floor((maxLength - 2) * BITS_PER_DIGIT) - 1;
+  const body = encodeSuffix(url.href.slice(url.protocol.length + 2), adaptive, 8, maxBits);
+  if (!body) return null;
+  const payload = frame((decodeRadixInteger(body) << 1n) | BigInt(url.protocol === "https:"), adaptive ? ADAPTIVE_ENDINGS : FIXED_ENDINGS);
+  return payload.length <= maxLength ? payload : null;
+}
+
+export function decodeStream(payload, maxCharacters, maxUrlBytes) {
+  if (!isStreamPayload(payload) || payload.length > maxCharacters || payload[1] === "A" || !isShareableCompact(payload)) {
+    throw new Error("Invalid URL stream frame");
+  }
+  const ending = payload.at(-1);
+  const endings = [STREAM_ENDINGS, ADAPTIVE_ENDINGS, FIXED_ENDINGS].find(pair => pair.includes(ending));
+  const fallback = endings[1] === ending;
+  const alphabet = fallback ? FALLBACK_ALPHABET : WIRE_ALPHABET;
+  const packed = decodeRadixInteger(payload.slice(1, -1), alphabet);
+  if (fallback && isShareableCompact("A" + encodeRadixInteger(packed, WIRE_ALPHABET) + endings[0])) {
+    throw new Error("Noncanonical stream frame");
+  }
+  if (endings !== STREAM_ENDINGS) {
+    const scheme = packed & 1n ? "https://" : "http://";
+    const text = decodeSuffix(encodeRadixInteger(packed >> 1n), endings === ADAPTIVE_ENDINGS);
+    if (scheme.length + text.length > maxUrlBytes) throw new Error("Stream URL limit exceeded");
+    return scheme + text;
+  }
+  const binary = packed.toString(2);
+  const bits = Uint8Array.from(binary.slice(1), bit => Number(bit));
+  const resolver = streamResolver(maxUrlBytes);
+  // Each decoded symbol uses a nonzero interval. Expanded copies are bounded
+  // separately, and a valid stream ends with a canonical arithmetic terminator.
+  decodeArithmeticWithResolver(bits, 2 * maxUrlBytes + 2, resolver.model, SUFFIX_END);
+  return resolver.url();
+}
