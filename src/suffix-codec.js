@@ -59,23 +59,26 @@ function buildModel(keys) {
   return { total: MODEL_SCALE, starts, frequencies, symbolAt: suffixSymbolAt };
 }
 
-function resolver() {
+export function suffixModelForHistory(triple) {
   contextCounts ??= readContextCounts();
+  const slot = Math.imul(triple, 0x9e3779b1) >>> 19;
+  if (recentKeys[slot] === triple) return recentModels[slot];
+  const keys = suffixContexts(String.fromCharCode(triple & 127), String.fromCharCode((triple >>> 7) & 127), String.fromCharCode(triple >>> 14));
+  const key = keys.findLast(key => contextCounts.has(key));
+  if (!models.has(key)) models.set(key, buildModel(keys));
+  const model = models.get(key);
+  recentKeys[slot] = triple;
+  recentModels[slot] = model;
+  return model;
+}
+
+function resolver() {
   const start = SUFFIX_HISTORY_START.charCodeAt(0);
-  let history = (start << 7) | start;
+  let triple = (start << 7) | start;
   return previousSymbol => {
     const previous = SUFFIX_SYMBOLS[previousSymbol] ?? SUFFIX_HISTORY_START;
-    const triple = (history << 7) | previous.charCodeAt(0);
-    history = triple & 0x3fff;
-    const slot = Math.imul(triple, 0x9e3779b1) >>> 19;
-    if (recentKeys[slot] === triple) return recentModels[slot];
-    const keys = suffixContexts(previous, String.fromCharCode((triple >>> 7) & 127), String.fromCharCode(triple >>> 14));
-    const key = keys.findLast(key => contextCounts.has(key));
-    if (!models.has(key)) models.set(key, buildModel(keys));
-    const model = models.get(key);
-    recentKeys[slot] = triple;
-    recentModels[slot] = model;
-    return model;
+    triple = ((triple & 0x3fff) << 7) | previous.charCodeAt(0);
+    return suffixModelForHistory(triple);
   };
 }
 
@@ -104,13 +107,14 @@ function unpackBits(payload) {
   return bits;
 }
 
-export function encodeSuffix(tail, adaptive = false, minLength = 8) {
+export function encodeSuffix(tail, adaptive = false, minLength = 8, maxBits = Infinity) {
   if (tail.length < minLength || tail.length > MAX_SUFFIX_CHARACTERS || !/^[\x21-\x7E]+$/.test(tail)) return null;
   const input = new Uint8Array(tail.length + 1);
   for (let i = 0; i < tail.length; i++) input[i] = tail.charCodeAt(i) - 33;
   input[tail.length] = SUFFIX_END;
   const resolve = resolver();
-  return packBits(encodeArithmeticWithResolver(input, adaptive ? adaptiveQueryResolver(resolve) : resolve));
+  const bits = encodeArithmeticWithResolver(input, adaptive ? adaptiveQueryResolver(resolve) : resolve, maxBits);
+  return bits && packBits(bits);
 }
 
 export function decodeSuffix(payload, adaptive = false, minLength = 8) {

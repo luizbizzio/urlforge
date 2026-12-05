@@ -48,13 +48,17 @@ test("expanded fragments preserve the original frame and round-trip in both link
   for (const [url, rawCandidate, mode, fragment] of fixtures) {
     for (const askBeforeOpening of [false, true]) {
       const encoded = createCompressionResult(url, base, mode, { askBeforeOpening });
-      assert.equal(encoded.selectedRepresentation, "expandedCompactFragment");
-      assert.equal(encoded.payload, fragment);
+      assert.equal(encoded.trace.candidates.expandedCompactFragment.payload, fragment);
+      assert.ok(encoded.payload.length <= fragment.length);
       const plain = encoded.trace.candidates[rawCandidate].payload;
       const hamr = mode === "hamr" ? plain : undefined;
-      assert.equal(encodeExpandedCompactFragment(plain, hamr, limit), encoded.payload);
-      assert.ok(encoded.payload.length < (encodeCompactFragment(plain, hamr, limit) ?? plain).length);
-      assert.equal(decodeCompactFragment(encoded.payload, limit), plain);
+      assert.equal(encodeExpandedCompactFragment(plain, hamr, limit), fragment);
+      assert.ok(fragment.length < (encodeCompactFragment(plain, hamr, limit) ?? plain).length);
+      assert.equal(decodeCompactFragment(fragment, limit), plain);
+      const oldLink = base + (askBeforeOpening ? ":" : "") + fragment;
+      assert.deepEqual(resolvePayloadFragment(new URL(oldLink).hash), {
+        ok: true, destination: url, destinationScheme: "https", askBeforeOpening
+      });
       assert.equal(new URL(encoded.shortUrl).href, encoded.shortUrl);
       assert.deepEqual(resolvePayloadFragment(new URL(encoded.shortUrl).hash), {
         ok: true, destination: url, destinationScheme: "https", askBeforeOpening

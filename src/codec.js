@@ -89,11 +89,13 @@ const AC_MAX = 0xffffffff, AC_HALF = 0x80000000, AC_QUARTER = 0x40000000, AC_THR
 const COST_UNITS_PER_BIT = 256;
 const staticBitLowerBounds = STATISTICAL.frequencies.map(frequency =>
   Math.floor(-Math.log2(frequency / STATISTICAL.total + 2 / AC_QUARTER) * COST_UNITS_PER_BIT));
-export function encodeArithmeticWithResolver(bytes, resolveModel) {
+export function encodeArithmeticWithResolver(bytes, resolveModel, maxBits = Infinity) {
   let low = 0, high = AC_MAX, pending = 0; const bits = [];
   const emit = bit => { bits.push(bit); while (pending--) bits.push(bit ^ 1); pending = 0; };
   let previous = 256;
   for (const symbol of bytes) {
+    // Pending underflow bits and the two finalization bits must still be emitted.
+    if (bits.length + pending + 2 > maxBits) return null;
     const model = resolveModel(previous), range = high - low + 1, start = model.starts[symbol], frequency = model.frequencies[symbol];
     high = low + Math.floor(range * (start + frequency) / model.total) - 1;
     low += Math.floor(range * start / model.total);
@@ -105,6 +107,7 @@ export function encodeArithmeticWithResolver(bytes, resolveModel) {
     }
     previous = symbol;
   }
+  if (bits.length + pending + 2 > maxBits) return null;
   pending++; emit(low < AC_QUARTER ? 0 : 1); return bits;
 }
 export function decodeArithmeticWithResolver(bits, length, resolveModel, stopSymbol = null) {

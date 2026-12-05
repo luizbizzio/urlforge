@@ -16,11 +16,13 @@ test("frozen suffix model decodes its original bitstream", () => {
   assert.equal(tryDecompress("u78r.bjaQaosiMIG_LKMIdBo").value, `https://example.com/${tail}`);
 });
 
-test("model payload wins for the article and survives the web entry points", () => {
+test("model payload compresses the article and survives the web entry points", () => {
   const url = "https://example.com/articles/how-we-built-a-language-model";
   const result = createCompressionResult(url, base);
-  assert.equal(result.selectedRepresentation, "suffixModel");
-  assert.equal(result.payload, "u78r.bjaQaosiMIG_LKMIdBo");
+  const { payload } = result.trace.candidates.suffixModel;
+  assert.equal(payload, "u78r.bjaQaosiMIG_LKMIdBo");
+  assert.ok(result.payload.length <= payload.length);
+  assert.equal(resolvePayloadFragment(new URL(base + payload).hash).destination, url);
   assert.ok(result.payload.length < compressMetaV7(url).payload.length);
   assert.equal(resolvePayloadFragment(new URL(result.shortUrl).hash).destination, url);
 });
@@ -71,8 +73,10 @@ test("adaptive queries keep the repeated fields and trailing fragment in their f
   const tail = "search?tag=blue&tag=blue&tag=blue&tag=green&tag=blue#";
   const url = `https://example.com/${tail}`;
   const encoded = createCompressionResult(url, base);
-  assert.equal(encoded.selectedRepresentation, "adaptiveQuery");
-  assert.equal(encoded.payload, "u78r..BQTL~9UHlJet4IpH0eI0pi");
+  const { payload } = encoded.trace.candidates.adaptiveQuery;
+  assert.equal(payload, "u78r..BQTL~9UHlJet4IpH0eI0pi");
+  assert.ok(encoded.payload.length <= payload.length);
+  assert.equal(resolvePayloadFragment(new URL(base + payload).hash).destination, url);
   assert.equal(resolvePayloadFragment(new URL(encoded.shortUrl).hash).destination, url);
 });
 
