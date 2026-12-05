@@ -1,7 +1,7 @@
 import { COMPACT_FRAGMENT_MARKERS, EXPANDED_FRAGMENT_MARKERS, SAFE_FRAGMENT_ALPHABET, decodeRadixInteger, encodeRadixInteger, isCompactFragment, isExpandedCompactFragment } from "./output-encoding.js";
 
-// The enumerative formats end in an alphanumeric digit and use at least one
-// new digit before it. Alphabet order and rank tags are part of the wire format.
+// The enumerative formats use at least one new digit before the ending.
+// Alphabet order and rank tags are part of the wire format.
 const LEGACY = SAFE_FRAGMENT_ALPHABET + ".";
 const ENDINGS = LEGACY.slice(0, 62);
 const LEGACY_RADIX = BigInt(LEGACY.length);
@@ -16,6 +16,8 @@ function makeFormat(previousAlphabet, markers) {
 
 const COMPACT = makeFormat(LEGACY, COMPACT_FRAGMENT_MARKERS);
 const EXPANDED = makeFormat(COMPACT.alphabet, EXPANDED_FRAGMENT_MARKERS);
+const STREAM = makeFormat(LEGACY, COMPACT_FRAGMENT_MARKERS + EXPANDED_FRAGMENT_MARKERS);
+const STREAM_FORMAT_COUNT = 3n;
 
 // Trailing markers distinguish these headers from the older alphanumeric
 // endings. The marker implies a v0, portless HTTPS URL with no index suffix
@@ -52,14 +54,14 @@ function shorterCompactPrefixes({ radix, previousRadix }, length) {
   return shorterStrings(radix, length) - shorterStrings(previousRadix, length);
 }
 
-function writeCompact(value, limit, format) {
+function writePrefix(rank, limit, format) {
   if (limit < 2) return null;
   const { alphabet, radix, previousRadix } = format;
-  let rank = value / END_RADIX;
-  if (rank >= shorterCompactPrefixes(format, limit)) return null;
   let length = Math.min(limit - 1, estimatedDigits(rank, radix));
   while (length > 1 && rank < shorterCompactPrefixes(format, length)) length--;
-  while (rank >= shorterCompactPrefixes(format, length + 1)) length++;
+  while (rank >= shorterCompactPrefixes(format, length + 1)) {
+    if (++length >= limit) return null;
+  }
   rank -= shorterCompactPrefixes(format, length);
   let all = radix ** BigInt(length), previous = previousRadix ** BigInt(length);
   let prefix = "";
@@ -80,10 +82,10 @@ function writeCompact(value, limit, format) {
     prefix += alphabet[Number(rank / block)];
     rank %= block;
   }
-  return prefix + ENDINGS[Number(value % END_RADIX)];
+  return prefix;
 }
 
-function readCompact(payload, format) {
+function readPrefix(payload, format) {
   const { alphabet, radix, previousRadix } = format;
   const length = payload.length - 1;
   let all = radix ** BigInt(length), previous = previousRadix ** BigInt(length);
@@ -100,7 +102,16 @@ function readCompact(payload, format) {
     }
     rank += digit * block;
   }
-  return rank * END_RADIX + BigInt(ENDINGS.indexOf(payload.at(-1)));
+  return rank;
+}
+
+function writeCompact(value, limit, format) {
+  const prefix = writePrefix(value / END_RADIX, limit, format);
+  return prefix && prefix + ENDINGS[Number(value % END_RADIX)];
+}
+
+function readCompact(payload, format) {
+  return readPrefix(payload, format) * END_RADIX + BigInt(ENDINGS.indexOf(payload.at(-1)));
 }
 
 function rankExpanded(payload) {
@@ -115,6 +126,27 @@ export function isShareableCompact(payload) {
   // The confirmation prefix must not collide with a fragment directive. Entity
   // syntax can be decoded by Markdown or HTML link renderers.
   return !payload.startsWith(":") && !payload.startsWith("~:") && !payload.includes(":~:") && !/&[A-Za-z0-9]+;/.test(payload);
+}
+
+export function isDenseStreamFragment(payload) {
+  // With a compact digit present, the old formats only have alphanumeric
+  // or header endings. A final hyphen survives GFM autolink trimming.
+  return isCompactFragment(payload) && payload.endsWith("-");
+}
+
+export function encodeDenseStreamFragment(rank, format, maxLength) {
+  const prefix = writePrefix(rank * STREAM_FORMAT_COUNT + BigInt(format), maxLength, STREAM);
+  if (!prefix) return null;
+  const payload = prefix + "-";
+  return isShareableCompact(payload) ? payload : null;
+}
+
+export function decodeDenseStreamFragment(payload, maxLength) {
+  if (payload.length > maxLength || INVALID_DIGIT.test(payload) || !isDenseStreamFragment(payload) || !isShareableCompact(payload)) {
+    throw new Error("Invalid dense stream fragment");
+  }
+  const rank = readPrefix(payload, STREAM);
+  return { packed: rank / STREAM_FORMAT_COUNT, format: Number(rank % STREAM_FORMAT_COUNT) };
 }
 
 function encodeFragment(payload, hamrPayload, maxLength, maxOutputLength, format) {

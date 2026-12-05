@@ -494,6 +494,8 @@ So the public selector in [`url-codec.js`](src/url-codec.js) does not pick one u
 
 Not every candidate is available for every input or mode. The public selector keeps the earlier candidate on an equal raw length; the compact header rule has the sharing-related exception above. This is a search over the implemented strategies, not proof of a mathematically optimal encoding.
 
+Whole-URL streams can also use a shorter fragment format. A final hyphen and at least one compact punctuation digit identify it, and the fragment rank identifies the codec.
+
 </details>
 
 The final length includes `https://uf.do/#` (15 characters) and the optional `:`. This matters: a payload can be much smaller than an original URL but still produce a longer complete link. The site compares the complete addresses, not just the compressed data.

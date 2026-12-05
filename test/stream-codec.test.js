@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { decodeDenseStreamFragment, encodeDenseStreamFragment, isDenseStreamFragment } from "../src/compact-fragment.js";
 import { decodeStream, encodeStatisticalUrl, encodeStream } from "../src/stream-codec.js";
 import { compressBestUrl, tryDecompress } from "../src/url-codec.js";
 import { createCompressionResult } from "../src/web/url-service.js";
@@ -7,7 +8,7 @@ import { resolvePayloadFragment } from "../src/web/redirect.js";
 
 const base = "https://bench.example/#";
 
-test("whole-URL frames pin all three codecs", () => {
+test("first-round links for all three codecs still decode", () => {
   const url = new URL("https://example.com/articles/how-we-built-a-language-model");
   const fixtures = [
     [encodeStream(url), "AO!OUxMz5Qrgd;7=?p~-Na+"],
@@ -15,7 +16,7 @@ test("whole-URL frames pin all three codecs", () => {
     [encodeStatisticalUrl(url, true), "AoAmjszYwZBW3m/XKEk8tx_1:+PH_$"]
   ];
   for (const [encoded, frozen] of fixtures) {
-    assert.equal(encoded, frozen);
+    assert.ok(encoded.length <= frozen.length);
     assert.equal(tryDecompress(frozen).value, url.href);
   }
 });
@@ -25,7 +26,7 @@ test("the stream wins on overlapping text and respects the decoded limit", () =>
   for (const askBeforeOpening of [true, false]) {
     const result = createCompressionResult(url, base, "auto", { askBeforeOpening });
     assert.equal(result.selectedRepresentation, "urlStream");
-    assert.equal(result.payloadCharacters, 46);
+    assert.ok(result.payloadCharacters <= 45);
     assert.deepEqual(resolvePayloadFragment(new URL(result.shortUrl).hash), {
       ok: true, destination: url, destinationScheme: "https", askBeforeOpening
     });
@@ -53,13 +54,41 @@ test("stream candidates preserve escapes, punctuation, ports, and packed runs", 
   }
 });
 
-test("the alternate alphabet carries otherwise ambiguous fragments", () => {
+test("legacy links using the alternate alphabet still decode", () => {
   const url = new URL("https://example.com/path/14/196?x=%2f&k=2744#");
   const payload = "AC_ZEeEj29K7?BFfFvKR/L@=Bxk2Ye=";
-  assert.equal(encodeStream(url), payload);
+  assert.ok(encodeStream(url).length <= payload.length);
   assert.equal(tryDecompress(payload).value, url.href);
   for (const malformed of ["AAA+", "A~:+", "AB&amp;C+", "A%41+", "AB&=", "AB+", "AK9*=", `A${"B".repeat(8192)}+`]) {
     assert.equal(tryDecompress(malformed).ok, false, malformed.slice(0, 20));
+  }
+});
+
+test("dense framing preserves all codec tags and keeps the trailing hyphen in an autolink", () => {
+  const fixtures = [
+    ["https://en.wikipedia.org/wiki/History_of_science", 0, "0~chb!qaSCBf&Z-"],
+    ["https://en.wikipedia.org/wiki/History_of_science", 1, "ils!G~a!16Vb&fRUC9'U$$pBIR;-"],
+    ["https://example.com/path/14/196?x=%2f&k=2744#", 2, "pAGfgz0jOBhsG=ANeP*q0pSOB9v?*qzYw-"]
+  ];
+  for (const [url, format, payload] of fixtures) {
+    assert.ok(isDenseStreamFragment(payload));
+    const packed = decodeDenseStreamFragment(payload, payload.length);
+    assert.equal(packed.format, format);
+    assert.equal(encodeDenseStreamFragment(packed.packed, format, payload.length), payload);
+    assert.equal(encodeDenseStreamFragment(packed.packed, format, payload.length - 1), null);
+    assert.equal(tryDecompress(payload).value, url);
+  }
+
+  const url = fixtures[0][0];
+  for (const askBeforeOpening of [false, true]) {
+    const result = createCompressionResult(url, base, "auto", { askBeforeOpening });
+    assert.equal(result.selectedRepresentation, "urlStream");
+    assert.equal(result.payload, fixtures[0][2]);
+    const autolink = result.shortUrl.replace(/[?!.,:*_~]+$/, "");
+    assert.equal(autolink, result.shortUrl);
+    assert.deepEqual(resolvePayloadFragment(new URL(autolink).hash), {
+      ok: true, destination: url, destinationScheme: "https", askBeforeOpening
+    });
   }
 });
 

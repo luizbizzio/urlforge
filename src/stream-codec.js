@@ -1,5 +1,5 @@
 import { decodeArithmeticWithResolver, encodeArithmeticWithResolver } from "./codec.js";
-import { isShareableCompact } from "./compact-fragment.js";
+import { decodeDenseStreamFragment, encodeDenseStreamFragment, isDenseStreamFragment, isShareableCompact } from "./compact-fragment.js";
 import { BASE64URL_ALPHABET, COMPACT_FRAGMENT_MARKERS, EXPANDED_FRAGMENT_MARKERS, SAFE_FRAGMENT_ALPHABET, decodeRadixInteger, encodeRadixInteger } from "./output-encoding.js";
 import { SUFFIX_END, SUFFIX_HISTORY_START, suffixSymbolAt } from "./suffix-context.js";
 import { decodeSuffix, encodeSuffix, suffixModelForHistory } from "./suffix-codec.js";
@@ -10,7 +10,9 @@ const BITS_PER_DIGIT = Math.log2(WIRE_ALPHABET.length);
 const STREAM_ENDINGS = "+=";
 const ADAPTIVE_ENDINGS = "$@";
 const FIXED_ENDINGS = "/&";
-const FRAME_ENDINGS = STREAM_ENDINGS + ADAPTIVE_ENDINGS + FIXED_ENDINGS;
+const ENDING_PAIRS = [STREAM_ENDINGS, FIXED_ENDINGS, ADAPTIVE_ENDINGS];
+const FRAME_ENDINGS = ENDING_PAIRS.join("");
+const STREAM_FORMAT = 0, FIXED_FORMAT = 1, ADAPTIVE_FORMAT = 2;
 const START = SUFFIX_HISTORY_START.charCodeAt(0);
 const INITIAL_HISTORY = (START << 14) | (START << 7) | START;
 const LITERAL_OFFSET = 33;
@@ -247,11 +249,15 @@ function streamResolver(maxUrlBytes) {
 
 // Legacy compact headers reject a leading zero digit on multi-digit bodies.
 // The same ending with that reserved digit identifies stream format v1.
-export function isStreamPayload(payload) {
+function isLegacyStream(payload) {
   return typeof payload === "string" && payload.length >= 3 && payload[0] === "A" && FRAME_ENDINGS.includes(payload.at(-1));
 }
 
-function frame(packed, endings) {
+export function isStreamPayload(payload) {
+  return isLegacyStream(payload) || isDenseStreamFragment(payload);
+}
+
+function legacyFrame(packed, endings) {
   const payload = "A" + encodeRadixInteger(packed, WIRE_ALPHABET) + endings[0];
   if (isShareableCompact(payload)) return payload;
   // Without ampersand or colon, the fragment cannot contain an HTML entity or
@@ -259,14 +265,21 @@ function frame(packed, endings) {
   return "A" + encodeRadixInteger(packed, FALLBACK_ALPHABET) + endings[1];
 }
 
-export function encodeStream(url, maxLength = Infinity) {
-  if (maxLength < 3) return null;
-  const text = url.href.slice(url.protocol.length + 2);
-  if (!/^[\x21-\x7e]+$/.test(text)) return null;
-  // Reserve two frame characters. The leading bit is accounted for by taking
-  // the floor of the radix capacity, since the integer starts at 2 ** bits.
-  const maxBits = Math.floor((maxLength - 2) * BITS_PER_DIGIT);
-  const bits = encodeArithmeticWithResolver(plan(text, url.protocol === "https:"), streamResolver(url.href.length).model, maxBits);
+function frame(packed, format, maxLength) {
+  const legacy = legacyFrame(packed, ENDING_PAIRS[format]);
+  const dense = encodeDenseStreamFragment(packed << 1n, format, Math.min(maxLength, legacy.length - 1));
+  return dense ?? (legacy.length <= maxLength ? legacy : null);
+}
+
+function denseBitBudget(maxLength) {
+  // Reserve one character and allow for the binary prefix flag and three codecs.
+  // The exact rank check also accounts for the required punctuation digit.
+  return Math.ceil((maxLength - 1) * BITS_PER_DIGIT - Math.log2(6));
+}
+
+function packStream(text, secure, maxBits) {
+  if (maxBits < 2 || !/^[\x21-\x7e]+$/.test(text)) return null;
+  const bits = encodeArithmeticWithResolver(plan(text, secure), streamResolver(text.length + (secure ? 8 : 7)).model, maxBits);
   if (!bits) return null;
   // A leading one preserves zeroes at the beginning of the arithmetic stream.
   let packed = 1n;
@@ -276,37 +289,42 @@ export function encodeStream(url, maxLength = Infinity) {
     for (let i = start; i < end; i++) block = block * 2 + bits[i];
     packed = (packed << BigInt(end - start)) | BigInt(block);
   }
-  const payload = frame(packed, STREAM_ENDINGS);
-  return payload.length <= maxLength ? payload : null;
+  return packed;
+}
+
+export function encodeStream(url, maxLength = Infinity) {
+  if (maxLength < 3) return null;
+  const text = url.href.slice(url.protocol.length + 2);
+  const packed = packStream(text, url.protocol === "https:", denseBitBudget(maxLength));
+  return packed ? frame(packed, STREAM_FORMAT, maxLength) : null;
 }
 
 export function encodeStatisticalUrl(url, adaptive, maxLength = Infinity) {
   if (maxLength < 3) return null;
-  const maxBits = Math.floor((maxLength - 2) * BITS_PER_DIGIT) - 1;
+  const maxBits = denseBitBudget(maxLength) - 1;
   const body = encodeSuffix(url.href.slice(url.protocol.length + 2), adaptive, 8, maxBits);
   if (!body) return null;
-  const payload = frame((decodeRadixInteger(body) << 1n) | BigInt(url.protocol === "https:"), adaptive ? ADAPTIVE_ENDINGS : FIXED_ENDINGS);
-  return payload.length <= maxLength ? payload : null;
+  return frame((decodeRadixInteger(body) << 1n) | BigInt(url.protocol === "https:"), adaptive ? ADAPTIVE_FORMAT : FIXED_FORMAT, maxLength);
 }
 
-export function decodeStream(payload, maxCharacters, maxUrlBytes) {
-  if (!isStreamPayload(payload) || payload.length > maxCharacters || payload[1] === "A" || !isShareableCompact(payload)) {
+function decodeLegacyFrame(payload, maxCharacters) {
+  if (!isLegacyStream(payload) || payload.length > maxCharacters || payload[1] === "A" || !isShareableCompact(payload)) {
     throw new Error("Invalid URL stream frame");
   }
   const ending = payload.at(-1);
-  const endings = [STREAM_ENDINGS, ADAPTIVE_ENDINGS, FIXED_ENDINGS].find(pair => pair.includes(ending));
+  const format = ENDING_PAIRS.findIndex(pair => pair.includes(ending));
+  const endings = ENDING_PAIRS[format];
   const fallback = endings[1] === ending;
   const alphabet = fallback ? FALLBACK_ALPHABET : WIRE_ALPHABET;
   const packed = decodeRadixInteger(payload.slice(1, -1), alphabet);
   if (fallback && isShareableCompact("A" + encodeRadixInteger(packed, WIRE_ALPHABET) + endings[0])) {
     throw new Error("Noncanonical stream frame");
   }
-  if (endings !== STREAM_ENDINGS) {
-    const scheme = packed & 1n ? "https://" : "http://";
-    const text = decodeSuffix(encodeRadixInteger(packed >> 1n), endings === ADAPTIVE_ENDINGS);
-    if (scheme.length + text.length > maxUrlBytes) throw new Error("Stream URL limit exceeded");
-    return scheme + text;
-  }
+  return { packed, format };
+}
+
+function unpackStream(packed, maxUrlBytes) {
+  if (!packed) throw new Error("Missing stream marker");
   const binary = packed.toString(2);
   const bits = Uint8Array.from(binary.slice(1), bit => Number(bit));
   const resolver = streamResolver(maxUrlBytes);
@@ -314,4 +332,18 @@ export function decodeStream(payload, maxCharacters, maxUrlBytes) {
   // separately, and a valid stream ends with a canonical arithmetic terminator.
   decodeArithmeticWithResolver(bits, 2 * maxUrlBytes + 2, resolver.model, SUFFIX_END);
   return resolver.url();
+}
+
+export function decodeStream(payload, maxCharacters, maxUrlBytes) {
+  const dense = isDenseStreamFragment(payload);
+  let { packed, format } = dense ? decodeDenseStreamFragment(payload, maxCharacters) : decodeLegacyFrame(payload, maxCharacters);
+  if (dense) {
+    if (packed & 1n) throw new Error("Unsupported dense stream flag");
+    packed >>= 1n;
+  }
+  if (format === STREAM_FORMAT) return unpackStream(packed, maxUrlBytes);
+  const scheme = packed & 1n ? "https://" : "http://";
+  const text = decodeSuffix(encodeRadixInteger(packed >> 1n), format === ADAPTIVE_FORMAT);
+  if (scheme.length + text.length > maxUrlBytes) throw new Error("Stream URL limit exceeded");
+  return scheme + text;
 }
