@@ -1,7 +1,7 @@
 export const INPUT_URL_MAX_BYTES = 8192;
 export const QR_MAX_LINK_CHARACTERS = 2000;
 
-const OFFICIAL_SHORT_URL_BASE = "https://uf.do/#";
+const OFFICIAL_SHORT_URL_BASE = "https://uf.do#";
 const OFFICIAL_HOSTS = new Set(["uf.do", "www.uf.do", "urlforge.luizbizzio.com", "urlforge.pages.dev"]);
 
 function isLoopback(hostname) {
@@ -15,6 +15,8 @@ export function normalizeShortUrlBase(value) {
   }
   if (parsed.hash && parsed.hash !== "#") throw new Error("SHORT_URL_BASE_HAS_FRAGMENT");
   parsed.hash = "";
+  // The root slash is optional in copied links. Browsers restore it on parsing.
+  if (parsed.href === "https://uf.do/") return OFFICIAL_SHORT_URL_BASE;
   return `${parsed.href}#`;
 }
 

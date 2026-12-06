@@ -310,9 +310,9 @@ function denseBitBudget(maxLength) {
   return Math.ceil((maxLength - 1) * BITS_PER_DIGIT - Math.log2(6));
 }
 
-function packStream(text, secure, maxBits) {
+function packStream(text, secure, maxBits, planner = plan) {
   if (maxBits < 2 || !/^[\x21-\x7e]+$/.test(text)) return null;
-  const bits = encodeArithmeticWithResolver(plan(text, secure), streamResolver(text.length + (secure ? 8 : 7)).model, maxBits);
+  const bits = encodeArithmeticWithResolver(planner(text, secure), streamResolver(text.length + (secure ? 8 : 7)).model, maxBits);
   if (!bits) return null;
   // A leading one preserves zeroes at the beginning of the arithmetic stream.
   let packed = 1n;
@@ -421,4 +421,122 @@ export function decodeStream(payload, maxCharacters, maxUrlBytes) {
   const text = decodeSuffix(encodeRadixInteger(packed >> 1n), format === ADAPTIVE_FORMAT);
   if (scheme.length + text.length > maxUrlBytes) throw new Error("Stream URL limit exceeded");
   return scheme + text;
+}
+
+// The decoder updates its context with the reconstructed text, independently
+// of token boundaries. This lets us price every possible cut from right to left.
+const MAX_PLANNED_LENGTH = 512;
+const fieldCosts = Float64Array.from({ length: MAX_PLANNED_LENGTH + 1 }, (_, i) => integerCost(i));
+const packedBits = PACKED_ALPHABETS.map(alphabet => Math.log2(alphabet.length));
+
+function planCuts(text, secure) {
+  const { previous } = findRepeats(text);
+  const histories = new Uint32Array(text.length);
+  let history = INITIAL_HISTORY;
+  for (let i = 0; i < text.length; i++) {
+    histories[i] = history;
+    history = updateHistory(history, text.charCodeAt(i));
+  }
+
+  const costs = new Float64Array(text.length + 1);
+  const choices = new Array(text.length);
+  const ends = PACKED_ALPHABETS.map(() => text.length);
+
+  for (let i = text.length - 1; i >= 0; i--) {
+    const model = tokenModel(histories[i]);
+    costs[i] = symbolCost(model, text.charCodeAt(i) - LITERAL_OFFSET) + costs[i + 1];
+    for (const { word, index } of wordsByInitial.get(text[i]) ?? []) {
+      if (!text.startsWith(word, i)) continue;
+      const cost = symbolCost(model, DICTIONARY) + Math.log2(WORDS.length) + costs[i + word.length];
+      if (cost < costs[i]) {
+        costs[i] = cost;
+        choices[i] = { token: DICTIONARY, length: word.length, index };
+      }
+    }
+
+    // More distant copies can only cost more for a length already considered.
+    let longest = 3;
+    for (let match = previous[i]; match >= 0; match = previous[match]) {
+      let length = 4;
+      while (i + length < text.length && text[i + length] === text[match + length]) length++;
+      if (length <= longest) continue;
+      const distance = i - match - 1;
+      const header = symbolCost(model, COPY) + fieldCosts[distance];
+      for (let count = longest + 1; count <= length; count++) {
+        const cost = header + fieldCosts[count - 4] + costs[i + count];
+        if (cost < costs[i]) {
+          costs[i] = cost;
+          choices[i] = { token: COPY, length: count, distance };
+        }
+      }
+      longest = length;
+      if (i + length === text.length) break;
+    }
+
+    for (let kind = 0; kind < PACKED_ALPHABETS.length; kind++) {
+      const alphabet = PACKED_ALPHABETS[kind];
+      if (!alphabet.includes(text[i])) ends[kind] = i;
+      const available = ends[kind] - i;
+      if (available < 6) continue;
+      const header = symbolCost(model, FIRST_PACKED + kind);
+      const bits = packedBits[kind];
+      for (let count = 6; count <= available; count++) {
+        const cost = header + fieldCosts[count - 6] + bits * count + costs[i + count];
+        if (cost < costs[i]) {
+          costs[i] = cost;
+          choices[i] = { token: FIRST_PACKED + kind, length: count };
+        }
+      }
+    }
+  }
+
+  const tokens = [Number(secure)];
+  for (let i = 0; i < text.length;) {
+    const choice = choices[i];
+    if (!choice) {
+      tokens.push(text.charCodeAt(i++) - LITERAL_OFFSET);
+      continue;
+    }
+    const { token, length } = choice;
+    tokens.push(token);
+    if (token === DICTIONARY) tokens.push(choice.index);
+    else if (token === COPY) {
+      addInteger(tokens, choice.distance);
+      addInteger(tokens, length - 4);
+    } else {
+      addInteger(tokens, length - 6);
+      const alphabet = PACKED_ALPHABETS[token - FIRST_PACKED];
+      for (let j = i; j < i + length; j++) tokens.push(alphabet.indexOf(text[j]));
+    }
+    i += length;
+  }
+  tokens.push(SUFFIX_END);
+  return tokens;
+}
+
+// Some autolink parsers stop at repeated punctuation or an apostrophe
+// followed by punctuation. Keep the existing winner in those cases.
+function shareablePlan(payload) {
+  return payload && !/\?\?|\.\.|'[^a-zA-Z0-9-]/.test(payload) ? payload : null;
+}
+
+export function encodePlannedStream(url, maxLength) {
+  if (maxLength < 3 || url.href.length > MAX_PLANNED_LENGTH) return null;
+  const secure = url.protocol === "https:";
+  const text = url.href.slice(url.protocol.length + 2);
+  const packed = packStream(text, secure, denseBitBudget(maxLength), planCuts);
+  let best = packed ? shareablePlan(frame(packed, STREAM_FORMAT, maxLength)) : null;
+  if (!secure) return best;
+  for (const [index, prefix] of URL_PREFIXES.entries()) {
+    if (!text.startsWith(prefix)) continue;
+    const literal = text.slice(prefix.length);
+    const tail = index < SWAPPED_PREFIX_START ? literal : swapWordSeparators(literal);
+    if (!tail || (index >= SWAPPED_PREFIX_START && tail === literal)) continue;
+    const limit = best ? best.length - 1 : maxLength;
+    const body = packStream(tail, true, denseBitBudget(limit) - Math.log2(URL_PREFIXES.length), planCuts);
+    if (!body) continue;
+    const rank = ((body * PREFIX_RADIX + BigInt(index)) << 1n) | 1n;
+    best = shareablePlan(encodeDenseStreamFragment(rank, STREAM_FORMAT, limit)) ?? best;
+  }
+  return best;
 }

@@ -20,24 +20,33 @@ export function validateDestination(input, maxBytes = INPUT_URL_MAX_BYTES) {
   return { url: parsed, normalizedUrl: parsed.href, inputBytes, destinationScheme: parsed.protocol.slice(0, -1) };
 }
 
+function linkFields(payload, originalCharacters, shortUrlBase, askBeforeOpening) {
+  const marker = askBeforeOpening ? CONFIRMATION_MARKER : "";
+  const shortUrl = `${shortUrlBase}${marker}${payload}`;
+  const savedCharacters = originalCharacters - shortUrl.length;
+  return {
+    shortUrl,
+    finalShortUrlCharacters: shortUrl.length,
+    savedCharacters,
+    savingsPercent: originalCharacters ? savedCharacters / originalCharacters * 100 : 0
+  };
+}
+
+export function withLinkConfirmation(result, shortUrlBase, askBeforeOpening) {
+  return { ...result, ...linkFields(result.payload, result.originalCharacters, shortUrlBase, askBeforeOpening) };
+}
+
 export function createCompressionResult(input, shortUrlBase, mode = "auto", { askBeforeOpening = false } = {}) {
   const validated = validateDestination(input);
   const encoded = compressBestUrl(validated.normalizedUrl, mode);
-  const marker = askBeforeOpening ? CONFIRMATION_MARKER : "";
-  const shortUrl = `${shortUrlBase}${marker}${encoded.payload}`;
   const originalCharacters = validated.normalizedUrl.length;
-  const savedCharacters = originalCharacters - shortUrl.length;
-  const savingsPercent = originalCharacters ? savedCharacters / originalCharacters * 100 : 0;
   const selected = encoded.trace.candidates[encoded.trace.selectedCandidate];
   return {
     ...validated,
     payload: encoded.payload,
-    shortUrl,
     payloadCharacters: encoded.payload.length,
-    finalShortUrlCharacters: shortUrl.length,
     originalCharacters,
-    savedCharacters,
-    savingsPercent,
+    ...linkFields(encoded.payload, originalCharacters, shortUrlBase, askBeforeOpening),
     selectedFamily: encoded.trace.selectedFamily === "ha.mr" ? "hamr" : "forge",
     selectedRepresentation: selected?.representation || null,
     trace: encoded.trace

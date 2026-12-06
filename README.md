@@ -61,12 +61,12 @@ https://example.com/articles/550e8400-e29b-41d4-a716-446655440000
 URLForge can represent the same destination as:
 
 ```text
-https://uf.do/#=iQ8s88zZ!e3B+h?Be9K1wCMmnTLgF,8B2
+https://uf.do#=iQ8s88zZ!e3B+h?Be9K1wCMmnTLgF,8B2
 ```
 
 | Original | Compressed data | Complete short link | Saved |
 | :---: | :---: | :---: | :---: |
-| 65 characters | 34 characters | 49 characters | **16 characters (24.6%)** |
+| 65 characters | 34 characters | 48 characters | **17 characters (26.2%)** |
 
 The strange-looking part after `#` is not a random ID. It contains the information needed to rebuild that entire address. The example comes from a [real test fixture](test/compact-fragment.test.js); `example.com` is used as an illustrative destination.
 
@@ -78,12 +78,12 @@ The strange-looking part after `#` is not a random ID. It contains the informati
 
 ### Let people see where they are going
 
-Enable **Ask before opening** to display the full destination and its hostname before a visitor continues. URLForge remembers this option in your browser when local storage is available.
+Enable **Ask before opening** to display the full destination and its hostname before a visitor continues. URLForge remembers this option in your browser when local storage is available. Changing this option reuses the compressed data when the destination and mode stay the same.
 
 | Link shape | Opening behavior |
 | :--- | :--- |
-| `https://uf.do/#PAYLOAD` | Decode and open the destination automatically. |
-| `https://uf.do/#:PAYLOAD` | Show the destination and wait for confirmation. |
+| `https://uf.do#PAYLOAD` | Decode and open the destination automatically. |
+| `https://uf.do#:PAYLOAD` | Show the destination and wait for confirmation. |
 
 The extra `:` changes how the link opens, not the address it contains. It is a preview, not a website safety check.
 
@@ -144,15 +144,15 @@ Look at two examples from the tests:
 
 | Test URL | Original | Complete short link | Savings |
 | :--- | ---: | ---: | ---: |
-| Article with a UUID | 65 | 49 | 24.6% |
-| GitHub repository | 38 | 35 | 7.9% |
+| Article with a UUID | 65 | 48 | 26.2% |
+| GitHub repository | 38 | 34 | 10.5% |
 
 ```text
 Article     Original  ██████████████████████████  65
-            Short     ████████████████████        49
+            Short     ███████████████████         48
 
 Repository  Original  ███████████████             38
-            Short     ██████████████              35
+            Short     ██████████████              34
 ```
 
 Each bar is proportional to the character count, with rounded block lengths. These are two test examples, not average benchmark results. Long repetitive URLs and structured IDs often provide opportunities; short addresses and random tokens may not. Sometimes the result is longer. URLForge shows that too.
@@ -449,6 +449,12 @@ The expanded format adds three more symbols, `&`, `'` and `:`, bringing the tota
 
 These are not new compression algorithms for the destination itself. They are reversible ways to pack an already compressed representation into fewer text characters. The selector only uses them when they save characters.
 
+### How can parentheses carry data?
+
+Some links contain one balanced pair of parentheses. Moving the pair changes the number the decoder reads. For example, `(AB)C`, `A(B)C` and `AB()C` represent different numbers.
+
+The [paired format](src/paired-frame.js) keeps the final character alphanumeric. With 30 digits before that last character, there are 496 ways to place the pair. Those positions can carry almost nine bits. Keep both parentheses when sharing the link.
+
 ### Can a single symbol describe an entire header?
 
 Many links are HTTPS, have no custom port and end in a familiar top-level domain. Some ha.mr v0 header bits are therefore predictable. Forge can remove matching bits and represent them with a final marker, while preserving the `www` flag. The special format only applies when its other header conditions match, including no index suffix.
@@ -490,6 +496,7 @@ The public selector in [`url-codec.js`](src/url-codec.js) compares applicable ra
 | `expandedCompactFragment` | 79-symbol wrapper. |
 | `headerCompactFragment` | Specialized ha.mr HTTPS header wrapper. |
 | `urlStream` | Whole-URL arithmetic stream with dictionary entries, back-references, and packed identifiers. |
+| `plannedStream` | For URLs up to 512 characters, dynamic programming compares token boundaries and reuses the existing stream format when it saves characters. |
 | `fixedUrl` | Fixed statistical model over the hostname and the rest of the serialized URL. |
 | `adaptiveUrl` | Whole-URL statistical model that learns from the current URL. |
 | `prefixedUrl` | Packs a common HTTPS authority or route as a small index and compresses the remaining text. |
@@ -497,6 +504,8 @@ The public selector in [`url-codec.js`](src/url-codec.js) compares applicable ra
 | `urlDictionary` | Uses a fixed dictionary of recurring words and URL segments. |
 | `integerUrl` | Encodes the URL tail from right to left with rANS. The decoder stops when the integer reaches zero. |
 | `structuredQuery` | Predicts query keys from the preceding key and chooses a representation for each value. |
+| `compactContext` | Predicts each character from up to three characters to its right using a compact table. |
+| `combined` | Compares an adaptive mix of character models with an encoding that packs the origin and the rest of the URL into one integer. |
 
 Not every candidate is available for every input or mode. The public selector keeps the earlier candidate on an equal raw length; the compact header rule has the sharing-related exception above. This is a search over the implemented strategies, not proof of a mathematically optimal encoding.
 
@@ -506,17 +515,17 @@ The reverse integer and structured query codecs try radix 76 and radix 78. A `:`
 
 </details>
 
-The final length includes `https://uf.do/#` (15 characters) and the optional `:`. This matters: a payload can be much smaller than an original URL but still produce a longer complete link. The site compares the complete addresses, not just the compressed data.
+The final length includes `https://uf.do#` (14 characters) and the optional `:`. Browsers restore the root slash when they serialize the address, so the address bar can show one more character than the copied link.
 
 ## Now run the entire process backwards
 
-Remember the first example? We started with 65 characters and finished with a 49-character link. Here is the actual underlying frame and its compact representation from the project's tests:
+Remember the first example? We started with 65 characters and finished with a 48-character link. Here is the actual underlying frame and its compact representation from the project's tests:
 
 ```text
 Original:    https://example.com/articles/550e8400-e29b-41d4-a716-446655440000
 Raw frame:   u78r.BCY-Wx7.ezAjsSg5FyxCWvUFihdXhY
 Compact:     =iQ8s88zZ!e3B+h?Be9K1wCMmnTLgF,8B2
-Final link:  https://uf.do/#=iQ8s88zZ!e3B+h?Be9K1wCMmnTLgF,8B2
+Final link:  https://uf.do#=iQ8s88zZ!e3B+h?Be9K1wCMmnTLgF,8B2
 ```
 
 The raw frame is already compressed. The compact layer packs it again into a slightly shorter string. The decoder does not need to know the original address in advance. It only needs the data and the matching format rules.
@@ -558,10 +567,12 @@ The fragment itself carries its framing information. These are schematic shapes,
 | `AA…/` and `AAW…+` | Indexed route and word dictionary frames, respectively. |
 | `AA…=` | Structured query frame. |
 | `A…=` | Reverse integer frame or an earlier alternate stream. The decoder checks which spelling the frame uses. |
+| `A…@` or `A…&` with an interior `:` or `&` | Earlier compact-context or combined encoding, respectively. |
+| `…(…)…X` | Paired format. The positions of the parentheses and the remaining digits identify the model and its data. The final `X` is a letter or digit. |
 
 The confirmation marker is removed before format detection. Old meta-v7 links remain readable, including their legacy normalization behavior. The newer exact frames validate the recovered serialized URL. The public decoder limits payloads to 8,192 characters, with a 65,536-byte decoded URL limit in the Forge core and further limits on token counts, backreferences and suffix fields. Invalid frames and decoding failures produce an error rather than a redirect.
 
-Opening a link requires a decoder that supports the format and tables used to create it.
+Opening a link requires a decoder that supports the format and tables used to create it. Links with paired parentheses require a build that supports the paired format.
 
 Source: [`url-codec.js`](src/url-codec.js), [`meta-codec.js`](src/meta-codec.js), [`src/web/redirect.js`](src/web/redirect.js).
 
@@ -569,21 +580,35 @@ Source: [`url-codec.js`](src/url-codec.js), [`meta-codec.js`](src/meta-codec.js)
 
 ## How do we know nothing was lost?
 
-The [suffix benchmark](src/suffix-benchmark.js) compares each original URL with the complete link generated by URLForge in Automatic mode, including `https://uf.do/#`.
+### Reproduce the repository benchmark
+
+The [suffix benchmark](src/suffix-benchmark.js) compares each original URL with the complete link generated by URLForge in Automatic mode, including `https://uf.do#`.
 
 ```sh
-npm run benchmark:suffix -- --base 'https://uf.do/#'
+npm run benchmark:suffix -- --base 'https://uf.do#'
 ```
 
 | Dataset | URLs | Mean original length | Mean URLForge length | Reduction |
 | :--- | ---: | ---: | ---: | ---: |
-| Generated development | 140 | 88.62 | 65.21 | 26.41% |
-| Generated holdout | 180 | 156.24 | 107.76 | 31.03% |
-| Generated unseen | 120 | 119.12 | 106.56 | 10.54% |
-| [Hacker News sample](test/fixtures/hacker-news-2026-11-23.txt) | 98 | 60.94 | 47.76 | 21.63% |
-| **Overall** | **538** | **113.01** | **85.49** | **24.35%** |
+| Generated development | 140 | 88.62 | 63.89 | 27.91% |
+| Generated holdout | 180 | 156.24 | 104.57 | 33.07% |
+| Generated unseen | 120 | 119.12 | 104.03 | 12.67% |
+| [Hacker News sample](test/fixtures/hacker-news-2026-11-23.txt) | 98 | 60.94 | 45.71 | 24.98% |
+| **Overall** | **538** | **113.01** | **83.14** | **26.43%** |
 
-Lengths are measured in characters. URLForge produced shorter links for 420 URLs, the same length for 20, and longer links for 98. All 538 links decoded back to the original browser-serialized URL.
+The table counts the link as copied. Browser serialization adds the root slash, bringing the overall mean to 84.14 characters. URLForge produced shorter links for 448 URLs, the same length for 7, and longer links for 83. All 538 links decoded back to the original browser-serialized URL.
+
+### Larger public URL sample
+
+A separate evaluation of 53,829 public URLs used Automatic mode with the paired format available and confirmation turned off. Every copied link decoded to its original browser-serialized destination.
+
+| Dataset | URLs | Mean original length | Mean URLForge length | Reduction |
+| :--- | ---: | ---: | ---: | ---: |
+| Public reference sample | 47,074 | 75.21 | 45.93 | 38.93% |
+| Domains absent from training | 6,755 | 108.14 | 73.53 | 32.01% |
+| **Overall** | **53,829** | **79.35** | **49.40** | **37.75%** |
+
+This sample is separate from the repository fixtures and has been used in earlier experiments. Results depend on the mix of URLs. Both tables calculate reductions from total character counts before rounding.
 
 ## Credits and license
 

@@ -8,7 +8,7 @@ import { INPUT_URL_MAX_BYTES, QR_MAX_LINK_CHARACTERS, resolvePublicConfig } from
 import { createQrArtifacts, createQrModel, QrCodeError, renderQrPngBlob } from "../src/web/qr.js";
 import { resolvePayloadFragment } from "../src/web/redirect.js";
 import { readShortcutDestination } from "../src/web/shortcut.js";
-import { createCompressionResult, UrlInputError, validateDestination } from "../src/web/url-service.js";
+import { createCompressionResult, UrlInputError, validateDestination, withLinkConfirmation } from "../src/web/url-service.js";
 
 const localLocation = { origin: "http://localhost:5173", href: "http://localhost:5173/" };
 
@@ -122,12 +122,38 @@ test("the four official hosts generate uf.do links and self-hosted instances kee
     const { shortUrlBase } = resolvePublicConfig({}, location);
     const original = "https://example.com/articles/how-we-built-a-language-model";
     const { shortUrl } = createCompressionResult(original, shortUrlBase);
+    assert.equal(shortUrlBase, "https://uf.do#");
+    assert.equal(new URL(shortUrl).href, shortUrl.replace("uf.do#", "uf.do/#"));
     assert.equal(new URL(shortUrl).origin, "https://uf.do");
     assert.equal(resolvePayloadFragment(new URL(shortUrl).hash).destination, original);
   }
   const location = new URL("https://urlforge.luizbizzio.com/");
   assert.equal(resolvePublicConfig({ PUBLIC_SHORT_URL_BASE: "https://custom.example/#" }, location).shortUrlBase, "https://custom.example/#");
   assert.equal(resolvePublicConfig({}, new URL("https://selfhost.example/")).shortUrlBase, "https://selfhost.example/#");
+});
+
+test("planned streams use the existing decoder and count the copied confirmation link", () => {
+  const input = "https://developer.mozilla.org/en-US/docs/Web/API/HTMLTableCellElement/scope";
+  const config = resolvePublicConfig({ PUBLIC_SHORT_URL_BASE: "https://uf.do/#" }, localLocation);
+  const result = createCompressionResult(input, config.shortUrlBase, "auto", { askBeforeOpening: true });
+  assert.equal(result.selectedRepresentation, "plannedStream");
+  assert.ok(result.shortUrl.startsWith("https://uf.do#:"));
+  assert.equal(result.finalShortUrlCharacters, result.shortUrl.length);
+  const parsed = new URL(result.shortUrl);
+  assert.equal(parsed.href.length, result.shortUrl.length + 1);
+  const restored = resolvePayloadFragment(parsed.hash);
+  assert.equal(restored.destination, input);
+  assert.equal(restored.askBeforeOpening, true);
+});
+
+test("confirmation can reuse a compressed payload and update every length field", () => {
+  const input = "https://developer.mozilla.org/ja/docs/Glossary/IPv6";
+  const base = "https://uf.do#";
+  const direct = createCompressionResult(input, base);
+  const confirmed = createCompressionResult(input, base, "auto", { askBeforeOpening: true });
+  assert.deepEqual(withLinkConfirmation(direct, base, true), confirmed);
+  assert.deepEqual(withLinkConfirmation(confirmed, base, false), direct);
+  assert.strictEqual(withLinkConfirmation(direct, base, true).trace, direct.trace);
 });
 
 test("optional confirmation wraps each codec payload without changing the destination", () => {

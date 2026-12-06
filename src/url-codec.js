@@ -5,11 +5,15 @@ import { decodeSuffix, encodeSuffix } from "./suffix-codec.js";
 import { decodeIdentifierSuffix, encodeIdentifierSuffix } from "./identifier-suffix.js";
 import { decodeCompactFragment, encodeCompactFragment, encodeExpandedCompactFragment, encodeHeaderCompactFragment } from "./compact-fragment.js";
 import { isCompactFragment } from "./output-encoding.js";
-import { decodeStream, encodePrefixedUrl, encodeStatisticalUrl, encodeStream, isStreamPayload } from "./stream-codec.js";
+import { decodeStream, encodePlannedStream, encodePrefixedUrl, encodeStatisticalUrl, encodeStream, isStreamPayload } from "./stream-codec.js";
 import { decodeIndexedUrl, encodeIndexedRoute, encodeUrlDictionary, isIndexedUrlPayload } from "./indexed-url-codec.js";
 import { decodeIntegerUrl, encodeIntegerUrl, isIntegerUrlPayload } from "./integer-url-codec.js";
 import { decodeStructuredQuery, encodeStructuredQuery, isStructuredQueryPayload } from "./query-url-codec.js";
 import { compress as compressHamr, decompress as decompressHamr } from "../vendor/ha.mr/docs/compress.js";
+
+import { decodePair } from "./paired-frame.js";
+import { decodeCompactContextRank, decodeCompactContext, encodeCompactContext, isCompactContextPayload } from "./compact-context-codec.js";
+import { decodeMixtureRank, decodeMixture, encodeMixture, isCombinedPayload } from "./combined-codec.js";
 
 const EXACT_PAYLOAD_PATTERN = /^([A-Za-z0-9_~-]+)(?:(\.{1,2})([A-Za-z0-9_~-]+))?$/;
 const MAX_ORIGIN_PAYLOAD_CHARACTERS = 512;
@@ -26,9 +30,21 @@ const STREAM_ENCODERS = [
   ["indexedRoute", encodeIndexedRoute],
   ["urlDictionary", encodeUrlDictionary],
   ["integerUrl", encodeIntegerUrl],
-  ["structuredQuery", encodeStructuredQuery]
+  ["structuredQuery", encodeStructuredQuery],
+  ["plannedStream", encodePlannedStream],
+  ["compactContext", (url, limit) => encodeCompactContext(url, limit, undefined, true)],
+  ["combined", (url, limit) => encodeMixture(url, limit, true)]
 ];
+function decodePaired(payload, limit, maxBytes) {
+  if (payload.length > limit) throw new Error("Paired frame exceeds the character limit");
+  const rank = decodePair(payload);
+  return (rank & 1n ? decodeMixtureRank : decodeCompactContextRank)(rank >> 1n, maxBytes);
+}
+
 const STREAM_DECODERS = [
+  [payload => typeof payload === "string" && payload.includes("("), decodePaired],
+  [isCombinedPayload, decodeMixture],
+  [isCompactContextPayload, decodeCompactContext],
   [isStructuredQueryPayload, decodeStructuredQuery],
   [isIntegerUrlPayload, decodeIntegerUrl],
   [isIndexedUrlPayload, decodeIndexedUrl],

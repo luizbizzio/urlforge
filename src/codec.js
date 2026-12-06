@@ -96,7 +96,7 @@ export function encodeArithmeticWithResolver(bytes, resolveModel, maxBits = Infi
   for (const symbol of bytes) {
     // Pending underflow bits and the two finalization bits must still be emitted.
     if (bits.length + pending + 2 > maxBits) return null;
-    const model = resolveModel(previous), range = high - low + 1, start = model.starts[symbol], frequency = model.frequencies[symbol];
+    const model = resolveModel(previous, symbol), range = high - low + 1, start = model.starts[symbol], frequency = model.frequencies[symbol];
     high = low + Math.floor(range * (start + frequency) / model.total) - 1;
     low += Math.floor(range * start / model.total);
     for (;;) {
@@ -157,7 +157,7 @@ export function decodeArithmeticWithResolver(bits, length, resolveModel, stopSym
   if (stopSymbol !== null) throw new Error("Arithmetic stream limit exceeded");
   return output;
 }
-function encodeArithmetic(bytes) { return encodeArithmeticWithResolver(bytes, () => STATISTICAL); }
+function encodeArithmetic(bytes, maxBits) { return encodeArithmeticWithResolver(bytes, () => STATISTICAL, maxBits); }
 function decodeArithmetic(bits, length) { return decodeArithmeticWithResolver(bits, length, () => STATISTICAL); }
 function contextModel(name, order, previous) {
   const models = CONTEXT_MODELS[name]; if (!models) throw new Error("Invalid context model");
@@ -242,32 +242,74 @@ function readFormatHeader(reader) {
   return { version, secure: reader.readNumber(1) === 1 };
 }
 
+const HEX_TOKEN = /[0-9a-fA-F]{8,64}/y;
+const UUID_TOKEN = /[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/y;
+const TIMESTAMP_TOKEN = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/y;
+const BASE64_TOKEN = /[A-Za-z0-9_-]{12,}/y;
+const NUMBER_TOKEN = /\d{2,}/y;
+
+function tokenAt(pattern, value, index) {
+  pattern.lastIndex = index;
+  return pattern.exec(value)?.[0];
+}
+
 function matchAt(value, index, features) {
   let best = null;
-  const consider = candidate => { if (!best || candidate.saving > best.saving || (candidate.saving === best.saving && candidate.length > best.length)) best = candidate; };
+  const consider = candidate => {
+    if (!best || candidate.saving > best.saving || (candidate.saving === best.saving && candidate.length > best.length)) best = candidate;
+  };
   const entries = dictionaryByInitial.get(value[index]);
   if (entries) for (const entry of entries) {
     if (value.startsWith(entry.token, index)) consider({ type: "dictionary", index: entry.index, length: entry.token.length, saving: entry.saving });
   }
-  const tail = value.slice(index);
+
+  // Sticky expressions let us match at this position without copying the tail.
+  const length = value.length - index;
+  const code = value.charCodeAt(index), lower = code | 32;
+  const digit = code >= 48 && code <= 57;
+  const hexStart = digit || (lower >= 97 && lower <= 102);
+  const hex = (features.hex || features.directBinaryValues) && length >= 8 && hexStart
+    ? tokenAt(HEX_TOKEN, value, index) : undefined;
+  const hexHasLetters = hex !== undefined && /[a-fA-F]/.test(hex);
   if (features.directBinaryValues) {
-    const hexMatch = tail.match(/^[0-9a-fA-F]{8,64}/);
-    if (hexMatch && /[a-fA-F]/.test(hexMatch[0]) && (hexMatch[0] === hexMatch[0].toLowerCase() || hexMatch[0] === hexMatch[0].toUpperCase())) {
-      const text = hexMatch[0], cost = 11 + varUintBitCost(text.length - 1) + text.length * 4;
-      consider({ type: "directHex", text, length: text.length, saving: textEncoder.encode(text).length * 8 - cost });
+    if (hexHasLetters && (hex === hex.toLowerCase() || hex === hex.toUpperCase())) {
+      const cost = 11 + varUintBitCost(hex.length - 1) + hex.length * 4;
+      consider({ type: "directHex", text: hex, length: hex.length, saving: hex.length * 8 - cost });
     }
-    const base64Match = tail.match(/^[A-Za-z0-9_-]{12,}/);
-    if (base64Match && /[A-Z]/.test(base64Match[0]) && /[0-9_-]/.test(base64Match[0])) {
-      const text = base64Match[0], cost = 10 + varUintBitCost(text.length - 1) + text.length * 6;
-      consider({ type: "directBase64", text, length: text.length, saving: textEncoder.encode(text).length * 8 - cost });
+    const base64 = length >= 12 ? tokenAt(BASE64_TOKEN, value, index) : undefined;
+    if (base64 && /[A-Z]/.test(base64) && /[0-9_-]/.test(base64)) {
+      const cost = 10 + varUintBitCost(base64.length - 1) + base64.length * 6;
+      consider({ type: "directBase64", text: base64, length: base64.length, saving: base64.length * 8 - cost });
     }
   }
-  if (features.uuids) { const m = tail.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/); if (m) consider({ type: "uuid", text: m[0], length: 36, saving: 154 }); }
-  if (features.timestamps) { const m = tail.match(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/); if (m) { const seconds = Date.parse(m[0]) / 1000; if (Number.isSafeInteger(seconds) && seconds >= 0 && seconds < 2 ** 34) consider({ type: "timestamp", value: BigInt(seconds), length: 20, saving: 121 }); } }
-  if (features.hex) { const m = tail.match(/^[0-9a-fA-F]{8,64}/); if (m && /[a-fA-F]/.test(m[0])) { const text = m[0], saving = text.length * 3 - 11; if (saving > 0) consider({ type: "hex", text, length: text.length, saving }); } }
-  if (features.numbers) { const m = tail.match(/^\d{2,}/); if (m && m[0].length <= 32) { const text = m[0], number = BigInt(text), bits = (number + 1n).toString(2).length, saving = text.length * 8 - (10 + bits * 2 - 1); if (saving > 0) consider({ type: "number", text, value: number, length: text.length, saving }); } }
+  if (features.uuids && length >= 36 && hexStart) {
+    const uuid = tokenAt(UUID_TOKEN, value, index);
+    if (uuid) consider({ type: "uuid", text: uuid, length: 36, saving: 154 });
+  }
+  if (features.timestamps && length >= 20 && digit) {
+    const timestamp = tokenAt(TIMESTAMP_TOKEN, value, index);
+    if (timestamp) {
+      const seconds = Date.parse(timestamp) / 1000;
+      if (Number.isSafeInteger(seconds) && seconds >= 0 && seconds < 2 ** 34) {
+        consider({ type: "timestamp", value: BigInt(seconds), length: 20, saving: 121 });
+      }
+    }
+  }
+  if (features.hex && hexHasLetters) {
+    const saving = hex.length * 3 - 11;
+    if (saving > 0) consider({ type: "hex", text: hex, length: hex.length, saving });
+  }
+  if (features.numbers && length >= 2 && digit) {
+    const text = tokenAt(NUMBER_TOKEN, value, index);
+    if (text && text.length <= 32) {
+      const number = BigInt(text);
+      const saving = text.length * 8 - (10 + varUintBitCost(number));
+      if (saving > 0) consider({ type: "number", text, value: number, length: text.length, saving });
+    }
+  }
   return best;
 }
+
 
 function writeToken(writer, m) {
   if (m.type === "dictionary") { writer.write(0b10, 2); writer.write(m.index, 6); return; }
@@ -296,8 +338,12 @@ function varUintBitCost(value) {
 
 const LZ_ENCODER_WINDOW = 16384;
 const LZ_ENCODER_MAX_MATCH = 1024;
+const NO_LZ_MATCHES = Object.freeze([]);
+const LZ_MATCH_LENGTHS = [...Array.from({ length: 30 }, (_, i) => i + 3),
+  48, 64, 96, 128, 192, 256, 384, 512, 768, 1024];
 
 function buildLzMatchTable(history, bytes, positionLimit = bytes.length) {
+  if (bytes.length < 3) return new Array(positionLimit).fill(NO_LZ_MATCHES);
   const historyLength = history.length;
   const combined = new Uint8Array(historyLength + bytes.length);
   combined.set(history);
@@ -305,8 +351,7 @@ function buildLzMatchTable(history, bytes, positionLimit = bytes.length) {
   const positions = new Map(), table = new Array(positionLimit);
   const keyAt = index => index + 2 < combined.length ? (combined[index] << 16) | (combined[index + 1] << 8) | combined[index + 2] : -1;
   const singleKey = positionLimit === 1 ? keyAt(historyLength) : null;
-  const add = index => {
-    const key = keyAt(index);
+  const add = (index, key = keyAt(index)) => {
     if (key < 0 || (singleKey !== null && key !== singleKey)) return;
     const list = positions.get(key) || [];
     list.push(index);
@@ -314,15 +359,26 @@ function buildLzMatchTable(history, bytes, positionLimit = bytes.length) {
   };
   for (let index = Math.max(0, historyLength - LZ_ENCODER_WINDOW); index < historyLength; index++) add(index);
   for (let position = 0; position < positionLimit; position++) {
-    const target = historyLength + position, key = keyAt(target), prior = key < 0 ? [] : positions.get(key) || [];
+    const target = historyLength + position, key = keyAt(target), prior = positions.get(key);
+    if (!prior) {
+      table[position] = NO_LZ_MATCHES;
+      add(target, key);
+      continue;
+    }
     const eligible = prior.length && target - prior[0] > LZ_ENCODER_WINDOW
       ? prior.filter(source => target - source <= LZ_ENCODER_WINDOW)
       : prior;
     const sampled = eligible.length <= 10 ? eligible : [...eligible.slice(-6), eligible[0], eligible[Math.floor(eligible.length / 4)], eligible[Math.floor(eligible.length / 2)], eligible[Math.floor(eligible.length * 3 / 4)]];
     const matches = [];
-    for (const source of new Set(sampled)) { let length = 0; while (length < LZ_ENCODER_MAX_MATCH && position + length < bytes.length && combined[source + length] === combined[target + length]) length++; const distance = target - source; if (length >= 3) matches.push({ distance, length, metadata: varUintBitCost(distance - 1) }); }
+    for (const source of sampled === eligible ? eligible : new Set(sampled)) { let length = 0; while (length < LZ_ENCODER_MAX_MATCH && position + length < bytes.length && combined[source + length] === combined[target + length]) length++; const distance = target - source; if (length >= 3) matches.push({ distance, length, metadata: varUintBitCost(distance - 1) }); }
     matches.sort((a, b) => b.length - a.length || a.metadata - b.metadata || a.distance - b.distance);
-    table[position] = matches.filter((match, index) => !matches.slice(0, index).some(other => other.length >= match.length && other.metadata <= match.metadata)); add(target);
+    let lowestMetadata = Infinity;
+    table[position] = matches.filter(match => {
+      if (match.metadata >= lowestMetadata) return false;
+      lowestMetadata = match.metadata;
+      return true;
+    });
+    add(target, key);
   }
   return table;
 }
@@ -366,6 +422,28 @@ function specialBodyWriter(url, structural) {
   return null;
 }
 
+const LITERAL_STATISTICAL_SIZES = [32, 128, 512];
+const HUFFMAN_LENGTHS = Uint8Array.from(HUFFMAN.codes, code => code.length);
+const LITERAL_WINDOW = 32;
+
+// Iterate the dynamic program from right to left. The front holds the
+// cheapest remaining endpoint, with nearer endpoints breaking equal costs.
+function literalWindow(offset, indices, costs) {
+  let front = 0, back = 0;
+  const slot = index => offset + (index & (LITERAL_WINDOW - 1));
+  return {
+    add(index, cost) {
+      if (front < back && indices[slot(front)] >= index + LITERAL_WINDOW) front++;
+      while (front < back && costs[slot(back - 1)] >= cost) back--;
+      indices[slot(back)] = index;
+      costs[slot(back)] = cost;
+      back++;
+    },
+    get index() { return indices[slot(front)]; },
+    get cost() { return costs[slot(front)]; }
+  };
+}
+
 function writeLiteral(writer, text, methods, history, segmentType = "path") {
   const bytes = textEncoder.encode(text), length = bytes.length;
   let prefixCosts;
@@ -374,43 +452,75 @@ function writeLiteral(writer, text, methods, history, segmentType = "path") {
     for (let i = 0; i < length; i++) prefixCosts[i + 1] = prefixCosts[i] + staticBitLowerBounds[bytes[i]];
   }
   const lzTable = methods.lz ? buildLzMatchTable(history, bytes) : null;
-  const dp = Array(length + 1).fill(Infinity), choices = Array(length); dp[length] = 0;
+  const dp = new Float64Array(length + 1), choices = new Array(length);
+  const firstSizes = LITERAL_STATISTICAL_SIZES.includes(length)
+    ? LITERAL_STATISTICAL_SIZES : [...LITERAL_STATISTICAL_SIZES, length];
+
+  const windowIndices = new Int32Array(2 * LITERAL_WINDOW);
+  const windowCosts = new Float64Array(2 * LITERAL_WINDOW);
+  const rawWindow = literalWindow(0, windowIndices, windowCosts);
+  const huffmanWindow = methods.huffman ? literalWindow(LITERAL_WINDOW, windowIndices, windowCosts) : null;
+  let huffmanSuffixBits = 0;
+
   for (let position = length - 1; position >= 0; position--) {
-    const limit = Math.min(32, length - position); let huffmanBits = 0;
-    for (let size = 1; size <= limit; size++) {
-      const byte = bytes[position + size - 1];
-      const rawCost = 6 + size * 8 + dp[position + size];
-      if (rawCost < dp[position]) { dp[position] = rawCost; choices[position] = { type: "raw", length: size }; }
-      huffmanBits += HUFFMAN.codes[byte].length;
-      if (methods.huffman) {
-        const cost = 10 + huffmanBits + dp[position + size];
-        if (cost < dp[position]) { dp[position] = cost; choices[position] = { type: "huffman", length: size }; }
+    const next = position + 1;
+    rawWindow.add(next, dp[next] + 8 * next);
+    const rawCost = rawWindow.cost - 8 * position + 6;
+    const rawSize = rawWindow.index - position;
+    dp[position] = rawCost;
+    choices[position] = { type: "raw", length: rawSize };
+    if (huffmanWindow) {
+      huffmanWindow.add(next, dp[next] - huffmanSuffixBits);
+      huffmanSuffixBits += HUFFMAN_LENGTHS[bytes[position]];
+      const cost = huffmanWindow.cost + huffmanSuffixBits + 10;
+      const size = huffmanWindow.index - position;
+      if (cost < rawCost || (cost === rawCost && size < rawSize)) {
+        dp[position] = cost;
+        choices[position] = { type: "huffman", length: size };
       }
     }
-    const statisticalSizes = position % 4 === 0 ? [...new Set([32, 128, 512, ...(position === 0 ? [length] : [])])].filter(size => size <= length - position) : [];
-    for (const size of statisticalSizes) {
-      const chunk = bytes.subarray(position, position + size);
-      if (methods.arithmetic) {
-        const fixedCost = 8 + varUintBitCost(size) + dp[position + size];
-        const lower = Math.floor((prefixCosts[position + size] - prefixCosts[position]) / COST_UNITS_PER_BIT);
-        if (fixedCost + lower + varUintBitCost(lower) < dp[position]) {
-          const bits = encodeArithmetic(chunk);
-          const cost = fixedCost + bits.length + varUintBitCost(bits.length);
-          if (cost < dp[position]) {
-            dp[position] = cost;
-            choices[position] = { type: "arithmetic", length: size, bits };
+
+    if ((methods.arithmetic || methods.contextArithmetic) && position % 4 === 0) {
+      const sizes = position === 0 ? firstSizes : LITERAL_STATISTICAL_SIZES;
+      for (const size of sizes) {
+        if (size > length - position) continue;
+        const chunk = bytes.subarray(position, position + size);
+        if (methods.arithmetic) {
+          const fixedCost = 8 + varUintBitCost(size) + dp[position + size];
+          const lower = Math.floor((prefixCosts[position + size] - prefixCosts[position]) / COST_UNITS_PER_BIT);
+          if (fixedCost + lower + varUintBitCost(lower) < dp[position]) {
+            // At least one bit encodes the bit count, and a tie keeps the earlier choice.
+            const bits = encodeArithmetic(chunk, dp[position] - fixedCost - 2);
+            if (bits) {
+              const cost = fixedCost + bits.length + varUintBitCost(bits.length);
+              if (cost < dp[position]) {
+                dp[position] = cost;
+                choices[position] = { type: "arithmetic", length: size, bits };
+              }
+            }
           }
         }
-      }
-      if (methods.contextArithmetic) for (const order of [0, 1]) {
-        const bits = encodeContextArithmetic(chunk, segmentType, order), cost = 11 + varUintBitCost(size) + varUintBitCost(bits.length) + bits.length + dp[position + size];
-        if (cost < dp[position]) { dp[position] = cost; choices[position] = { type: "contextArithmetic", length: size, bits, segmentType, order }; }
+        if (methods.contextArithmetic) for (const order of [0, 1]) {
+          const bits = encodeContextArithmetic(chunk, segmentType, order);
+          const cost = 11 + varUintBitCost(size) + varUintBitCost(bits.length) + bits.length + dp[position + size];
+          if (cost < dp[position]) {
+            dp[position] = cost;
+            choices[position] = { type: "contextArithmetic", length: size, bits, segmentType, order };
+          }
+        }
       }
     }
     if (methods.lz) {
       for (const match of lzTable[position]) {
-        const sizes = [...new Set([...Array.from({ length: Math.min(match.length, 32) - 2 }, (_, i) => i + 3), 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024, match.length])].filter(size => size <= match.length);
-        for (const size of sizes) { const cost = 5 + match.metadata + varUintBitCost(size - 3) + dp[position + size]; if (cost < dp[position]) { dp[position] = cost; choices[position] = { type: "lz", length: size, distance: match.distance }; } }
+        for (let i = 0; i < LZ_MATCH_LENGTHS.length; i++) {
+          const size = Math.min(LZ_MATCH_LENGTHS[i], match.length);
+          const cost = 5 + match.metadata + varUintBitCost(size - 3) + dp[position + size];
+          if (cost < dp[position]) {
+            dp[position] = cost;
+            choices[position] = { type: "lz", length: size, distance: match.distance };
+          }
+          if (size === match.length) break;
+        }
       }
     }
   }
@@ -453,17 +563,38 @@ function encodeSegment(writer, value, features, methods, segmentType = "path", s
   flush();
 }
 
-function encodeNormalBody(url, features, methods, structural, literalQuery = null) {
-  const writer = new BitWriter(), rawHost = new BitWriter();
+function writeNormalHead(writer, url, features, methods, structural) {
+  const rawHost = new BitWriter();
   encodeSegment(rawHost, url.host, features, methods, "hostname");
   const compactHost = structural.hostname ? structuredHostWriter(url) : null;
   writer.append(compactHost && compactHost.bitLength < rawHost.bitLength ? compactHost : rawHost);
   encodeSegment(writer, url.pathname, features, methods, "path");
+}
+
+function encodeNormalBody(url, features, methods, structural, cached, literalQuery = null) {
+  const writer = new BitWriter();
+  // These sections have independent histories. The two query layouts use
+  // identical host, path and fragment bits within the same codec profile.
+  if (url.search) {
+    writer.append(cached("normalHead", () => {
+      const head = new BitWriter();
+      writeNormalHead(head, url, features, methods, structural);
+      return head;
+    }));
+  } else writeNormalHead(writer, url, features, methods, structural);
+
   if (literalQuery) writer.append(literalQuery);
   else encodeSegment(writer, url.search, features, methods, "query");
-  encodeSegment(writer, url.hash, features, methods, "fragment");
+  if (url.search && url.hash) {
+    writer.append(cached("normalFragment", () => {
+      const fragment = new BitWriter();
+      encodeSegment(fragment, url.hash, features, methods, "fragment");
+      return fragment;
+    }));
+  } else encodeSegment(writer, url.hash, features, methods, "fragment");
   return writer;
 }
+
 
 function encodeGlobalRawBody(url, features, methods) {
   const writer = new BitWriter();
@@ -494,7 +625,7 @@ function bodyCandidates(url, features, methods, structural, options, sharedWrite
     if (!writers.has(key)) writers.set(key, build());
     return writers.get(key);
   };
-  const normal = () => cached("normal", () => encodeNormalBody(url, features, methods, structural));
+  const normal = () => cached("normal", () => encodeNormalBody(url, features, methods, structural, cached));
   const local = cached("localSegmented", () => {
     const body = normal(), special = specialBodyWriter(url, structural);
     return special && special.bitLength < body.bitLength ? special : body;
@@ -511,7 +642,7 @@ function bodyCandidates(url, features, methods, structural, options, sharedWrite
         writeLiteral(block, url.search, methods, [], "query");
         return block;
       }, false);
-      return encodeNormalBody(url, features, methods, structural, query);
+      return encodeNormalBody(url, features, methods, structural, cached, query);
     });
     alternatives.push({ writer, name: "queryAsOneBlock" });
   }
@@ -626,7 +757,7 @@ function planCompression(input, options, sharedWriters) {
   const url = new URL(input.includes("://") ? input : `https://${input}`);
   if (url.username || url.password) throw new Error("Credentials are not supported");
   if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("Only HTTP(S) URLs are supported");
-  const writer = new BitWriter(), features = { ...DEFAULT_FEATURES, ...(options.features || {}), directBinaryValues: options.directBinaryValues ?? options.features?.directBinaryValues ?? false };
+  const features = { ...DEFAULT_FEATURES, ...(options.features || {}), directBinaryValues: options.directBinaryValues ?? options.features?.directBinaryValues ?? false };
   const methods = { huffman: options.huffman ?? true, lz: options.lz ?? true, arithmetic: options.arithmetic ?? true, contextArithmetic: options.contextArithmetic === true };
   const structural = options.structural === false ? { hostname: false, short: false, youtube: false, maps: false } : { hostname: true, short: true, youtube: true, maps: true, ...(options.structural || {}) };
   const candidateOptions = { globalRawStream: options.globalRawStream === true, queryOneBlock: options.queryOneBlock === true };
@@ -646,12 +777,23 @@ function planCompression(input, options, sharedWriters) {
   const version = usesV8 ? FORMAT_VERSION : usesV7 ? 7 : candidateOptions.globalRawStream || candidateOptions.queryOneBlock ? GLOBAL_STREAM_VERSION : CURRENT_SEGMENTED_VERSION;
   const requestedAlphabet = options.outputAlphabet ?? "base64url";
   const alphabetNames = requestedAlphabet === "best" ? Object.keys(OUTPUT_ALPHABETS) : [requestedAlphabet];
+  const header = new BitWriter();
+  writeFormatHeader(header, version, url.protocol === "https:");
+  const framingBits = header.bitLength + 5;
+  const shortestBody = Math.min(...candidates.candidateList.map(candidate => candidate.writer.bitLength));
+  const shortestFrameBytes = Math.ceil((shortestBody + framingBits) / 8);
   const finalized = [];
   const seenWriters = new Set();
   for (const candidate of candidates.candidateList) {
     if (seenWriters.has(candidate.writer)) continue;
     seenWriters.add(candidate.writer);
-    const complete = new BitWriter(); writeFormatHeader(complete, version, url.protocol === "https:"); complete.append(candidate.writer); complete.write(0b11111, 5);
+    // Every frame in this plan has the same header and a nonzero first byte.
+    // Extra bytes cannot reduce the encoded length in either output alphabet.
+    if (Math.ceil((candidate.writer.bitLength + framingBits) / 8) > shortestFrameBytes) continue;
+    const complete = new BitWriter();
+    complete.append(header);
+    complete.append(candidate.writer);
+    complete.write(0b11111, 5);
     const bytes = complete.finish();
     for (const outputAlphabet of alphabetNames) {
       const payload = encodeOutput(bytes, outputAlphabet);

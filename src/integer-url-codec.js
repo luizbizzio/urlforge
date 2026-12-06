@@ -16,7 +16,8 @@ let model;
 
 export function pushIntegerSymbol(state, symbol, distribution) {
   const frequency = BigInt(distribution.frequencies[symbol]);
-  return (state / frequency) * BigInt(distribution.total) + state % frequency + BigInt(distribution.starts[symbol]) + 1n;
+  // Combine quotient and remainder so each symbol needs only one division.
+  return state + (state / frequency) * (BigInt(distribution.total) - frequency) + BigInt(distribution.starts[symbol]) + 1n;
 }
 
 export function popIntegerSymbol(state, distribution) {
@@ -50,6 +51,7 @@ export function encodeIntegerUrl(url, limit) {
 
 const getModel = () => model ??= loadIntegerModel(INTEGER_URL_MODEL_V1);
 export const resolveIntegerUrlContext = history => getModel().resolve(history);
+export const integerUrlProfileModel = () => getModel().profiles;
 
 export function encodeIntegerUrlRank(url, limitRank) {
   const { profiles, resolve } = getModel();

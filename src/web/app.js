@@ -97,7 +97,7 @@ async function handleRedirect() {
   elements["redirect-back"].hidden = true;
   const { payload, askBeforeOpening } = readLinkFragment(hash);
   try {
-    const decode = isExactPayload(payload) || isCompactFragment(payload) ? (await import("../url-codec.js")).tryDecompress : tryLegacy;
+    const decode = payload.includes("(") || isExactPayload(payload) || isCompactFragment(payload) ? (await import("../url-codec.js")).tryDecompress : tryLegacy;
     if (window.location.hash !== hash) return;
     const result = decode(payload);
     if (result.ok) {
@@ -163,9 +163,11 @@ elements["compress-form"].addEventListener("submit", async event => {
   const mode = elements.codec.value;
   const askBeforeOpening = confirmationOption.checked;
   try {
-    const { createCompressionResult } = await import("./url-service.js");
+    const { createCompressionResult, withLinkConfirmation } = await import("./url-service.js");
     if (request !== compressionRequest || input !== elements["url-input"].value) return;
-    const result = createCompressionResult(input, config.shortUrlBase, mode, { askBeforeOpening });
+    const result = currentResult?.input === input && currentResult.mode === mode
+      ? withLinkConfirmation(currentResult, config.shortUrlBase, askBeforeOpening)
+      : { ...createCompressionResult(input, config.shortUrlBase, mode, { askBeforeOpening }), input, mode };
     const linkChanged = currentResult?.shortUrl !== result.shortUrl;
     currentResult = result;
     if (linkChanged) {

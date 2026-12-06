@@ -72,7 +72,7 @@ function reference(input, alphabet) {
   try {
     const payload = compressHamr(input, alphabet);
     const shortUrl = new URL(base + payload);
-    return new URL(decompressHamr(shortUrl.hash.slice(1), alphabet)).href === input ? shortUrl.href.length : null;
+    return new URL(decompressHamr(shortUrl.hash.slice(1), alphabet)).href === input ? base.length + payload.length : null;
   } catch { return null; }
 }
 
@@ -95,7 +95,7 @@ function measure(row) {
   const previousCandidates = beforeUnicode.filter(candidate => candidate.name !== "adaptivePath" && candidate.name !== "directorySuffix");
   const bestLength = candidates => base.length + Math.min(...candidates.map(candidate => candidate.payloadCharacters));
   return {
-    category: row.category, current: short.href.length, original: input.length,
+    category: row.category, current: result.shortUrl.length, serialized: short.href.length, original: input.length,
     beforeAdaptive: bestLength(previousCandidates.filter(candidate => candidate.name !== "adaptiveQuery" && candidate.name !== "identifierSuffix")),
     beforeIdentifiers: bestLength(previousCandidates.filter(candidate => candidate.name !== "identifierSuffix")),
     beforePaths: bestLength(previousCandidates),
@@ -116,6 +116,7 @@ function summarize(results) {
     count: results.length,
     roundTrips: results.length,
     meanCurrentCharacters: average(results.map(row => row.current)),
+    meanSerializedCharacters: average(results.map(row => row.serialized)),
     vsOriginal: compare(results, row => row.original),
     vsLegacy: compare(results, row => row.legacy),
     vsBeforeAdaptiveQuery: compare(results, row => row.beforeAdaptive),
