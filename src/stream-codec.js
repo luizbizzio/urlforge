@@ -278,8 +278,20 @@ export function isStreamPayload(payload) {
   return isLegacyStream(payload) || isDenseStreamFragment(payload);
 }
 
+function primaryStreamFrame(packed, endings) {
+  return "A" + encodeRadixInteger(packed, WIRE_ALPHABET) + endings[0];
+}
+
+export function isSpareStreamAlternate(payload) {
+  // The token stream's alternate alphabet is valid only when its primary
+  // spelling is unshareable. Its decoder also rejects a leading body zero.
+  if (payload[1] === WIRE_ALPHABET[0]) return true;
+  const packed = decodeRadixInteger(payload.slice(1, -1), FALLBACK_ALPHABET);
+  return isShareableCompact(primaryStreamFrame(packed, STREAM_ENDINGS));
+}
+
 function legacyFrame(packed, endings) {
-  const payload = "A" + encodeRadixInteger(packed, WIRE_ALPHABET) + endings[0];
+  const payload = primaryStreamFrame(packed, endings);
   if (isShareableCompact(payload)) return payload;
   // Without ampersand or colon, the fragment cannot contain an HTML entity or
   // a browser text-fragment directive.
@@ -367,7 +379,7 @@ function decodeLegacyFrame(payload, maxCharacters) {
   const fallback = endings[1] === ending;
   const alphabet = fallback ? FALLBACK_ALPHABET : WIRE_ALPHABET;
   const packed = decodeRadixInteger(payload.slice(1, -1), alphabet);
-  if (fallback && isShareableCompact("A" + encodeRadixInteger(packed, WIRE_ALPHABET) + endings[0])) {
+  if (fallback && isShareableCompact(primaryStreamFrame(packed, endings))) {
     throw new Error("Noncanonical stream frame");
   }
   return { packed, format };

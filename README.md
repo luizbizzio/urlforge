@@ -189,7 +189,7 @@ flowchart TD
     E --> G
     F --> G
     G --> H[Try compact wrappers]
-    H --> I[Try whole-URL and indexed HTTPS prefix encodings]
+    H --> I[Try whole-URL, indexed and structured query encodings]
     I --> J[Select final payload]
     J --> K[Add uf.do prefix and optional preview marker]
 ```
@@ -470,7 +470,7 @@ Source: [`output-encoding.js`](src/output-encoding.js), [`compact-fragment.js`](
 
 A more advanced algorithm is not automatically a better algorithm for every URL. A statistical model may save bits on a long path but add overhead to a tiny one. A typed identifier can beat text compression on a UUID, while ha.mr might do better on a familiar domain.
 
-So the public selector in [`url-codec.js`](src/url-codec.js) does not pick one universal winner. It compares applicable raw candidates including their format markers, then tries compact wrappers on leading representations: the current winner, the eligible ha.mr candidate and the shortest Forge candidate, when available.
+The public selector in [`url-codec.js`](src/url-codec.js) compares applicable raw candidates including their format markers. It tries compact wrappers on the current winner, the eligible ha.mr candidate and the shortest Forge candidate. Whole-URL and structured query candidates then compete against the best result so far.
 
 <details>
 <summary><strong>All active candidate names at a glance</strong></summary>
@@ -493,10 +493,16 @@ So the public selector in [`url-codec.js`](src/url-codec.js) does not pick one u
 | `fixedUrl` | Fixed statistical model over the hostname and the rest of the serialized URL. |
 | `adaptiveUrl` | Whole-URL statistical model that learns from the current URL. |
 | `prefixedUrl` | Packs a common HTTPS authority or route as a small index and compresses the remaining text. |
+| `indexedRoute` | Encodes a learned route as an index and compresses the rest with a statistical model. |
+| `urlDictionary` | Uses a fixed dictionary of recurring words and URL segments. |
+| `integerUrl` | Encodes the URL tail from right to left with rANS. The decoder stops when the integer reaches zero. |
+| `structuredQuery` | Predicts query keys from the preceding key and chooses a representation for each value. |
 
 Not every candidate is available for every input or mode. The public selector keeps the earlier candidate on an equal raw length; the compact header rule has the sharing-related exception above. This is a search over the implemented strategies, not proof of a mathematically optimal encoding.
 
 Whole-URL streams can use a dense fragment that needs only a final hyphen and at least one compact punctuation digit. The rank carries the codec and optional route index. Prefix entries contain only common hosts or fixed route text. For Wikipedia titles, the encoder also tries swapping hyphens and underscores in the path so the statistical model can use the spelling it predicts better. The decoder undoes the swap and preserves the query and fragment verbatim.
+
+The reverse integer and structured query codecs try radix 76 and radix 78. A `:` or `&` digit inside the payload identifies radix 78. The encoder filters spellings that can interfere with browser text directives, HTML entities or automatic link recognition. The query codec preserves parameter order, repeated keys, empty fields and the spelling of percent escapes.
 
 </details>
 
@@ -518,8 +524,8 @@ The raw frame is already compressed. The compact layer packs it again into a sli
 ```mermaid
 flowchart TD
     A[Read fragment] --> B[Remove optional confirmation marker]
-    B --> C{Whole-URL stream frame?}
-    C -->|Yes| D[Decode stream and restore any indexed prefix]
+    B --> C{Whole-URL or structured query frame?}
+    C -->|Yes| D[Decode the frame and restore its URL components]
     C -->|No| E{Compact wrapper?}
     E -->|Yes| F[Restore underlying frame]
     E -->|No| G[Decode the frame]
@@ -549,10 +555,13 @@ The fragment itself carries its framing information. These are schematic shapes,
 | `HEAD.SHAPE.FIELD...` | Identifier or Unicode template and fields. |
 | Compact punctuation forms | Restore a frame through the compact, expanded or header format. |
 | Whole-URL stream frame | Decode the token stream or statistical payload and restore any indexed HTTPS prefix. The dense form contains compact punctuation and ends in `-`. |
+| `AA…/` and `AAW…+` | Indexed route and word dictionary frames, respectively. |
+| `AA…=` | Structured query frame. |
+| `A…=` | Reverse integer frame or an earlier alternate stream. The decoder checks which spelling the frame uses. |
 
 The confirmation marker is removed before format detection. Old meta-v7 links remain readable, including their legacy normalization behavior. The newer exact frames validate the recovered serialized URL. The public decoder limits payloads to 8,192 characters, with a 65,536-byte decoded URL limit in the Forge core and further limits on token counts, backreferences and suffix fields. Invalid frames and decoding failures produce an error rather than a redirect.
 
-The current decoder still opens links from earlier builds. Links that use the new whole-URL formats require an updated decoder.
+Opening a link requires a decoder that supports the format and tables used to create it.
 
 Source: [`url-codec.js`](src/url-codec.js), [`meta-codec.js`](src/meta-codec.js), [`src/web/redirect.js`](src/web/redirect.js).
 
@@ -569,12 +578,13 @@ npm run benchmark:suffix -- --base 'https://uf.do/#'
 | Dataset | URLs | Mean original length | Mean URLForge length | Reduction |
 | :--- | ---: | ---: | ---: | ---: |
 | Generated development | 140 | 88.62 | 65.21 | 26.41% |
-| Generated holdout | 180 | 156.24 | 108.16 | 30.77% |
-| Generated unseen | 120 | 119.12 | 107.28 | 9.94% |
-| [Hacker News sample](test/fixtures/hacker-news-2026-11-23.txt) | 98 | 60.94 | 47.90 | 21.40% |
-| **Overall** | **538** | **113.01** | **85.81** | **24.07%** |
+| Generated holdout | 180 | 156.24 | 107.76 | 31.03% |
+| Generated unseen | 120 | 119.12 | 106.56 | 10.54% |
+| [Hacker News sample](test/fixtures/hacker-news-2026-11-23.txt) | 98 | 60.94 | 47.76 | 21.63% |
+| **Overall** | **538** | **113.01** | **85.49** | **24.35%** |
 
-Lengths are measured in characters. URLForge produced shorter links for 410 URLs, the same length for 22, and longer links for 106. All 538 links decoded back to the original browser-serialized URL.
+Lengths are measured in characters. URLForge produced shorter links for 420 URLs, the same length for 20, and longer links for 98. All 538 links decoded back to the original browser-serialized URL.
+
 ## Credits and license
 
 URLForge includes the unmodified [ha.mr codec](https://github.com/p2r3/ha.mr) by p2r3 under its original [MIT license](vendor/ha.mr/LICENSE). QR generation uses [uqr](https://github.com/unjs/uqr).

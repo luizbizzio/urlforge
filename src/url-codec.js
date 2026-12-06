@@ -6,6 +6,9 @@ import { decodeIdentifierSuffix, encodeIdentifierSuffix } from "./identifier-suf
 import { decodeCompactFragment, encodeCompactFragment, encodeExpandedCompactFragment, encodeHeaderCompactFragment } from "./compact-fragment.js";
 import { isCompactFragment } from "./output-encoding.js";
 import { decodeStream, encodePrefixedUrl, encodeStatisticalUrl, encodeStream, isStreamPayload } from "./stream-codec.js";
+import { decodeIndexedUrl, encodeIndexedRoute, encodeUrlDictionary, isIndexedUrlPayload } from "./indexed-url-codec.js";
+import { decodeIntegerUrl, encodeIntegerUrl, isIntegerUrlPayload } from "./integer-url-codec.js";
+import { decodeStructuredQuery, encodeStructuredQuery, isStructuredQueryPayload } from "./query-url-codec.js";
 import { compress as compressHamr, decompress as decompressHamr } from "../vendor/ha.mr/docs/compress.js";
 
 const EXACT_PAYLOAD_PATTERN = /^([A-Za-z0-9_~-]+)(?:(\.{1,2})([A-Za-z0-9_~-]+))?$/;
@@ -19,7 +22,17 @@ const STREAM_ENCODERS = [
   ["urlStream", encodeStream],
   ["fixedUrl", (url, limit) => encodeStatisticalUrl(url, false, limit)],
   ["adaptiveUrl", (url, limit) => encodeStatisticalUrl(url, true, limit)],
-  ["prefixedUrl", encodePrefixedUrl]
+  ["prefixedUrl", encodePrefixedUrl],
+  ["indexedRoute", encodeIndexedRoute],
+  ["urlDictionary", encodeUrlDictionary],
+  ["integerUrl", encodeIntegerUrl],
+  ["structuredQuery", encodeStructuredQuery]
+];
+const STREAM_DECODERS = [
+  [isStructuredQueryPayload, decodeStructuredQuery],
+  [isIntegerUrlPayload, decodeIntegerUrl],
+  [isIndexedUrlPayload, decodeIndexedUrl],
+  [isStreamPayload, decodeStream]
 ];
 const publicError = (code, message) => new MetaCodecError(code, message);
 
@@ -184,8 +197,9 @@ export function compressBestUrl(input, mode = "auto") {
 
 export function tryDecompress(payload) {
   try {
-    if (isStreamPayload(payload)) {
-      const url = decodeStream(payload, META_LIMITS.maxPayloadCharacters, META_LIMITS.maxDecompressedUrlBytes);
+    const readStream = STREAM_DECODERS.find(([matches]) => matches(payload))?.[1];
+    if (readStream) {
+      const url = readStream(payload, META_LIMITS.maxPayloadCharacters, META_LIMITS.maxDecompressedUrlBytes);
       if (parseMetaInput(url).href !== url) throw publicError("INVALID_URL", "The decoded URL is not in serialized form.");
       return { ok: true, value: url, error: null };
     }
