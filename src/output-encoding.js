@@ -7,7 +7,7 @@ export const COMPACT_FRAGMENT_MARKERS = "!$*+,/;=?@";
 export const EXPANDED_FRAGMENT_MARKERS = "&':";
 
 export function isCompactFragment(payload) {
-  return typeof payload === "string" && /[!$*+,/;=?@&':\[\]^{}|]/.test(payload);
+  return typeof payload === "string" && /[#!$*+,/;=?@&':\[\]^{}|]/.test(payload);
 }
 
 export function isExpandedCompactFragment(payload) {

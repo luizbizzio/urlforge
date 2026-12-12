@@ -23,8 +23,12 @@ function capacity(n) {
   return counts[n] ?? 0n;
 }
 
+export function fitsDoublePair(rank, limit) {
+  return rank >= 0n && rank < capacity(Math.min(limit, maxLength));
+}
+
 export function encodeDoublePair(rank, limit) {
-  if (rank < 0n || rank >= capacity(Math.min(limit, maxLength))) return null;
+  if (!fitsDoublePair(rank, limit)) return null;
   let length = 5;
   while (rank >= counts[length]) length++;
   rank -= counts[length - 1];

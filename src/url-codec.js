@@ -230,7 +230,7 @@ export function compressBestUrl(input, mode = "auto") {
 
 export function tryDecompress(payload) {
   try {
-    if (isPackedHeader(payload)) return tryLegacy(unpackHeader(payload, META_LIMITS.maxPayloadCharacters));
+    if (typeof payload === "string" && !payload.includes("#") && isPackedHeader(payload)) return tryLegacy(unpackHeader(payload, META_LIMITS.maxPayloadCharacters));
     const readStream = STREAM_DECODERS.find(([matches]) => matches(payload))?.[1];
     if (readStream) {
       const url = readStream(payload, META_LIMITS.maxPayloadCharacters, META_LIMITS.maxDecompressedUrlBytes);

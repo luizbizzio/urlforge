@@ -31,7 +31,7 @@ test("dense wire, confirmation, IPv4, leading zeros, overlaps and limits", () =>
     ["https://www.facebook.com/blackentrepreneursday", ")aR{+a"],
     ["https://0.0.0.0/", "3{O"],
     ["https://github.com/", "[J"],
-    ["http://192.168.10.1:8080/a?b=%2f&b=%2F#", "A+XR1^LvE/Ni[u&diQT&'0.hkfxL"],
+    ["http://192.168.10.1:8080/a?b=%2f&b=%2F#", "5ThP_r8Fu)xQnkW#NDf{NxWsy"],
     ["https://example.org/" + "a".repeat(1004), "ZU.e4f3}Y"]
   ]) {
     const url = new URL(href);
@@ -104,7 +104,6 @@ test("base 87 uses a disjoint alphabet and survives fragment serialization", asy
   }
 });
 
-
 test("fast and automatic preserve the same destination; automatic also checks alternatives", () => {
   for (const href of [
     "https://github.com/", "https://www.google.com/search?q=%2f&x=%2F&x=3#",
@@ -119,4 +118,26 @@ test("fast and automatic preserve the same destination; automatic also checks al
     assert.ok(best.payload.length <= fast.payload.length);
   }
   assert.throws(() => createCompressionResult("https://a:b@host/", "https://uf.do#", "fast"));
+});
+
+test("older IPv4 link and new internal marker both restore the exact address", () => {
+  const x = "http://192.168.10.1:8080/a?b=%2f&b=%2F#";
+  for (const p of ["A+XR1^LvE/Ni[u&diQT&'0.hkfxL", "5ThP_r8Fu)xQnkW#NDf{NxWsy"]) {
+    for (const prefix of ["#", "#:"]) {
+      const result = resolvePayloadFragment(new URL("https://uf.do" + prefix + p).hash);
+      assert.equal(result.destination, x);
+      assert.equal(result.askBeforeOpening, prefix === "#:");
+    }
+  }
+  for (const p of ["#xY", "x##Y", "x#", "a#%b", "a#b".repeat(268)]) {
+    assert.equal(resolvePayloadFragment("#" + p).ok, false);
+  }
+});
+
+test("keep the original plan when a smaller rank fails the sharing filter", () => {
+  const url = new URL("https://codeberg.org/jSt5VXPxEv/n8hW13oEnjnF/pipelines/LRQ9GaJul3UamLPj?ref=psFIKFTpaE_U");
+  const payload = encodeDense(url, 64);
+  assert.ok(payload && payload.length <= 64);
+  assert.equal(resolvePayloadFragment("#" + payload).destination, url.href);
+  assert.equal(encodeDense(url, payload.length - 1), null);
 });

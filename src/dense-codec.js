@@ -1,5 +1,5 @@
-import { encodeDoublePair, decodeDoublePair } from "./double-pair.js";
-import { encodeForward, decodeForward, isForward, encodeWideBody, decodeWideBody, isWideBody } from "./compact-fragment.js";
+import { fitsDoublePair, encodeDoublePair, decodeDoublePair } from "./double-pair.js";
+import { fitsWide, fitsForward, isMixed, encodeMixed, decodeMixed, encodeForward, decodeForward, isForward, encodeWideBody, decodeWideBody, isWideBody } from "./compact-fragment.js";
 import { pushIntegerSymbol, popIntegerSymbol } from "./integer-url-codec.js";
 import { profileDistribution as model } from "./integer-url-model.js";
 import { resolveForward } from "./dense-model.js";
@@ -18,6 +18,7 @@ function push(state, symbol, m) {
   const f = m.frequencies[symbol];
   if (state >= f || m === scheme) return pushIntegerSymbol(state, symbol, m);
   if (m === wordModel) return BigInt(wordSlots.forward[m.starts[symbol] + Number(state)]);
+  if (m === sizes) return BigInt(sizeSlots.forward[m.starts[symbol] + Number(state)]);
   const k = Number(state) + 1;
   let rank = 0;
   for (let j = 0; j < m.frequencies.length; j++) {
@@ -28,8 +29,8 @@ function push(state, symbol, m) {
 
 function pop(state, m) {
   if (state > m.total || m === scheme) return popIntegerSymbol(state, m);
-  if (m === wordModel) {
-    const pos = wordSlots.inverse[Number(state) - 1];
+  if (m === wordModel || m === sizes) {
+    const pos = (m === wordModel ? wordSlots : sizeSlots).inverse[Number(state) - 1];
     const symbol = m.symbolAt(pos);
     return { symbol, state: BigInt(pos - m.starts[symbol]) };
   }
@@ -156,6 +157,7 @@ for (const [i, prefix] of prefixes.entries()) {
 }
 const scheme = model([15, 1]);
 const sizes = model(Array.from({ length: MAX }, (_, i) => 1 + Math.round(30000 / (i + 8) ** 2)));
+const sizeSlots = makeSlots(sizes);
 const WORD = 94, COPY = 95, IP = 96, ESCAPED = 97, RUN = 98;
 // Literal uppercase escapes are byte tokens. Mixed spelling stays exact via literals.
 const escapes = /(?:%[0-9A-F]{2}){2,}/g;
@@ -173,44 +175,127 @@ function tokens(context, trained) {
   return m;
 }
 
-// The decoder reads right to left. At position i it already knows text[i:].
-// Every possible token at that boundary uses the same model regardless of
-// the previous cuts. Each push is increasing, so only the smallest state
-// for each prefix is needed.
-function plan(text, host, trained, forward) {
-  const indexByEnd = forward ? reversedIndex : byEnd;
-  const resolve = forward ? resolveForward : resolveDense;
-  const known = new Map();
-  for (const { prefix, index } of byHost.get(text.slice(0, text.indexOf("/"))) ?? []) {
-    if (text.startsWith(prefix)) known.set(prefix.length, index);
+// Flatten the distribution with weights proportional to frequency^(2/3).
+// Rounded cube roots are separated from half-integers here: the radicands
+// are integers below 2^37, and the maximum root is 4096.
+const weights = Uint16Array.from({ length: 4097 }, (_, f) => Math.round(Math.cbrt(f * f * 4096)));
+const softened = new WeakMap();
+function resolveSoft(history) {
+  const base = resolveDense(history);
+  let result = softened.get(base);
+  if (!result) {
+    const total = base.frequencies.reduce((sum, f) => sum + weights[f], 0);
+    let cumulative = 0, previous = 0;
+    const frequencies = base.frequencies.map(f => {
+      cumulative += weights[f];
+      const end = Math.round(cumulative * 4096 / total);
+      const n = Math.max(1, end - previous);
+      previous = end;
+      return n;
+    });
+    result = model(frequencies);
+    softened.set(base, result);
   }
-  const byteRuns = new Map();
-  for (const match of forward ? [] : text.matchAll(escapes)) {
-    const hex = match[0].replaceAll("%", "");
-    byteRuns.set(match.index + match[0].length, { start: match.index, n: hex.length / 2, data: BigInt("0x" + hex) });
+  return result;
+}
+
+function category(code) {
+  if (code >= 97 && code <= 122) return 1;
+  if (code >= 65 && code <= 90) return 2;
+  if (code >= 48 && code <= 57) return 3;
+  return 0;
+}
+
+// Build the token choices once per direction. The three reverse models
+// see the same matches and boundaries, but assign them different costs.
+function prepare(text, host, forward) {
+  const indexByEnd = forward ? reversedIndex : byEnd;
+  const known = new Map();
+  if (!forward) {
+    for (const { prefix, index } of byHost.get(text.slice(0, text.indexOf("/"))) ?? []) {
+      if (text.startsWith(prefix)) known.set(prefix.length, 4n * (index + 1n));
+    }
+  }
+  const bytes = new Map();
+  if (!forward) {
+    for (const match of text.matchAll(escapes)) {
+      const hex = match[0].replaceAll("%", "");
+      bytes.set(match.index + match[0].length, { start: match.index, n: hex.length / 2, data: BigInt("0x" + hex) });
+    }
   }
   const context = new Float64Array(text.length + 1);
+  const boundary = new Uint8Array(text.length + 1);
+  const transition = new Uint8Array(text.length + 1);
   let history = COMPACT_HISTORY_START;
   const repeats = new Map(), next = new Uint16Array(text.length + 1);
+  const matches = [];
   for (let i = text.length; i > 0; i--) {
     context[i] = history;
-    history = advanceCompactHistory(history, text.charCodeAt(i - 1));
+    const c = text.charCodeAt(i - 1);
+    history = advanceCompactHistory(history, c);
+    const left = category(c), right = category(text.charCodeAt(i));
+    boundary[i] = !left || !right;
+    transition[i] = left !== right;
     if (i >= 4) {
       const key = text.slice(i - 4, i);
       next[i] = repeats.get(key) ?? 0;
       repeats.set(key, i);
     }
+    const group = indexByEnd.get(text.slice(Math.max(0, i - 2), i));
+    if (group) {
+      for (const index of group) {
+        const word = (forward ? reversedWords : words)[index];
+        if (text.endsWith(word, i)) (matches[i] ??= []).push(index);
+      }
+    }
   }
-  // Restrict run cuts to alphabet changes and punctuation. For copies,
-  // try short lengths and the longest match to bound work on repetitive text.
-  const boundary = Array.from(text, c => /[^a-zA-Z0-9]/.test(c));
-  for (let i = text.length; i > 0; i--) boundary[i] ||= boundary[i - 1];
+  const runs = !forward && text.length <= 256 ? [] : null;
+  return { text, host, forward, known, bytes, context, boundary, transition, matches, next, runs };
+}
+
+// Cache only within one URL. Long inputs skip the cache to bound memory
+// even when a run crosses hundreds of separators.
+function runChoices(input, i, expanded) {
+  const { text, boundary, transition, runs } = input;
+  if (runs?.[i]) return runs[i];
+  const choices = [];
+  for (let kind = 0; kind < alphabets.length; kind++) {
+    const alphabet = alphabets[kind], radix = BigInt(alphabet.length);
+    const multi = kind >= 6;
+    if (multi && i < (expanded ? 8 : 32)) continue;
+    const full = i === text.length || !alphabet.includes(text[i]);
+    if (!full && (!boundary[i] || kind < 2 || multi)) continue;
+    let value = 0n, scale = 1n;
+    for (let j = i - 1; j >= 0; j--) {
+      const digit = alphabet.indexOf(text[j]);
+      if (digit < 0) break;
+      value += BigInt(digit) * scale;
+      scale *= radix;
+      if (i - j < 4) continue;
+      const inside = j && alphabet.includes(text[j - 1]);
+      const original = (!multi || i >= 32) && (!inside || (!multi && boundary[j]));
+      if (!original && (!expanded || (inside && (multi || i - j > 32) && !boundary[j] && !transition[j]))) continue;
+      choices.push({ j, kind, value, scale, original });
+    }
+  }
+  if (runs && expanded) runs[i] = choices;
+  return choices;
+}
+
+
+
+// Every push increases its input. If even the lower bound for encoding a
+// run can't improve the current best, skip its two integer divisions.
+function plan(input, trained, expanded, soft) {
+  const { text, host, forward, known, bytes, context, matches, next } = input;
+  const resolve = soft ? resolveSoft : forward ? resolveForward : resolveDense;
   const dp = [0n];
+
   for (let i = 1; i <= text.length; i++) {
     const m = tokens(resolve(context[i]), trained);
     let best = push(dp[i - 1], text.charCodeAt(i - 1) - 33, m);
-    if (byteRuns.has(i)) {
-      const {start, n, data} = byteRuns.get(i);
+    if (bytes.has(i)) {
+      const {start, n, data} = bytes.get(i);
       const packed = (dp[start] << BigInt(8 * n)) | data;
       const state = push(push(packed, n - 2, sizes), ESCAPED, m);
       if (state < best) best = state;
@@ -220,9 +305,8 @@ function plan(text, host, trained, forward) {
       const state = push(field, IP, m);
       if (state < best) best = state;
     }
-    for (const index of indexByEnd.get(text.slice(Math.max(0, i - 2), i)) ?? []) {
+    if (matches[i]) for (const index of matches[i]) {
       const word = (forward ? reversedWords : words)[index];
-      if (!text.endsWith(word, i)) continue;
       const state = push(push(dp[i - word.length], index, wordModel), WORD, m);
       if (state < best) best = state;
     }
@@ -232,35 +316,24 @@ function plan(text, host, trained, forward) {
       let n = 4;
       while (n < i && text[i - n - 1] === text[j - n - 1]) n++;
       for (let count = longest + 1; count <= n; count++) {
-        if (count > 8) count = n;
+        if (count > (expanded ? 16 : 8)) count = n;
         const state = push(push(push(dp[i - count], count - 4, sizes), j - i - 1, sizes), COPY, m);
         if (state < best) best = state;
       }
       longest = Math.max(longest, n);
       if (longest === i) break;
     }
-    for (let kind = 0; kind < alphabets.length; kind++) {
-      const alphabet = alphabets[kind], radix = BigInt(alphabet.length);
-      // The final two alphabets can span multiple URL components.
-      const multi = kind >= 6;
-      if (multi && i < 32) continue;
-      const full = i === text.length || !alphabet.includes(text[i]);
-      if (!full && (!boundary[i] || kind < 2 || multi)) continue;
-      let value = 0n, scale = 1n;
-      for (let j = i - 1; j >= 0; j--) {
-        const digit = alphabet.indexOf(text[j]);
-        if (digit < 0) break;
-        value += BigInt(digit) * scale;
-        scale *= radix;
-        if (i - j < 4 || (j && alphabet.includes(text[j - 1]) && (!boundary[j] || multi))) continue;
-        const state = push(push(dp[j] * scale + value, i - j - 4, sizes), RUN + kind, m);
-        if (state < best) best = state;
-      }
+    if (i >= 4) for (const run of runChoices(input, i, expanded)) {
+      if (!expanded && !run.original) continue;
+      const packed = dp[run.j] * run.scale + run.value;
+      if (packed >= best) continue;
+      const state = push(push(packed, i - run.j - 4, sizes), RUN + run.kind, m);
+      if (state < best) best = state;
     }
     if (forward) { dp.push(best); continue; }
     best += best <= room ? (best - 1n) / 3n : countHosts;
     if (known.has(i)) {
-      const field = 4n * (known.get(i) + 1n);
+      const field = known.get(i);
       if (field < best) best = field;
     }
     dp.push(best);
@@ -268,15 +341,20 @@ function plan(text, host, trained, forward) {
   return dp.at(-1);
 }
 
+function eligible(url) {
+  return (url.protocol === "http:" || url.protocol === "https:") && url.href.length <= MAX &&
+    /^[\x21-\x7e]+$/.test(url.href) && !url.username && !url.password;
+}
+
 export function encodeDenseRank(url, trained = true, forward = false) {
-  if ((url.protocol !== "http:" && url.protocol !== "https:") || url.href.length > MAX || !/^[\x21-\x7e]+$/.test(url.href) || url.username || url.password) return null;
+  if (!eligible(url)) return null;
   const text = url.href.slice(url.protocol.length + 2);
-  const state = plan(forward ? [...text].reverse().join("") : text, forward ? "" : url.hostname, trained, forward);
+  const state = plan(prepare(forward ? [...text].reverse().join("") : text, forward ? "" : url.hostname, forward), trained, false, false);
   return push(state, Number(url.protocol === "http:"), scheme);
 }
 
-export function decodeDenseRank(state, maxBytes, trained = true, forward = false) {
-  const resolve = forward ? resolveForward : resolveDense;
+export function decodeDenseRank(state, maxBytes, trained = true, forward = false, soft = false) {
+  const resolve = soft ? resolveSoft : forward ? resolveForward : resolveDense;
   function read(m) {
     if (!state) throw new Error("Missing dense field");
     const result = pop(state, m);
@@ -343,29 +421,54 @@ export function decodeDenseRank(state, maxBytes, trained = true, forward = false
 // for the generic prior. Double pairs are an alternative spelling when
 // the dense form is unshareable or uses more characters.
 export function encodeDense(url, limit = 802, primaryOnly = false) {
-  if (limit < 2) return null;
-  const primary = encodeDenseRank(url);
-  if (primary === null) return null;
-  let best = encodeWideBody(primary + primary / 15n, limit);
-  const offer = (encode, rank) => {
-    const candidate = encode(rank, best ? best.length - 1 : limit);
+  if (limit < 2 || !eligible(url)) return null;
+  const text = url.href.slice(url.protocol.length + 2);
+  const input = prepare(text, url.hostname, false);
+  const protocol = Number(url.protocol === "http:");
+  const rank = (data, trained, expanded, soft = false) =>
+    push(plan(data, trained, expanded, soft), protocol, scheme);
+  let best = null;
+  function offer(encode, value) {
+    const candidate = encode(value, best ? best.length - 1 : limit);
     if (candidate) best = candidate;
-  };
-  offer(encodeDoublePair, primary * 2n);
+    return candidate;
+  }
+  function reverse(trained) {
+    const value = rank(input, trained, !primaryOnly);
+    const wide = n => trained ? n + n / 15n : n * 16n + 15n;
+    const paired = n => n * 2n + BigInt(!trained);
+    const wideResult = offer(encodeWideBody, wide(value));
+    const pairResult = offer(encodeDoublePair, paired(value));
+    // A lower rank never takes more digits. A previous plan can only
+    // win if the shorter spelling was rejected by the sharing filter.
+    if (!primaryOnly && ((!wideResult && fitsWide(wide(value), best ? best.length - 1 : limit)) ||
+        (!pairResult && fitsDoublePair(paired(value), best ? best.length - 1 : limit)))) {
+      const original = rank(input, trained, false);
+      if (original !== value) {
+        if (!wideResult) offer(encodeWideBody, wide(original));
+        if (!pairResult) offer(encodeDoublePair, paired(original));
+      }
+    }
+  }
+  reverse(true);
   if (!primaryOnly && (!best || best.length > 2)) {
-    const generic = encodeDenseRank(url, false);
-    offer(encodeWideBody, generic * 16n + 15n);
-    offer(encodeDoublePair, generic * 2n + 1n);
-    offer(encodeForward, encodeDenseRank(url, true, true));
+    reverse(false);
+    const data = prepare([...text].reverse().join(""), "", true);
+    const value = rank(data, true, true);
+    if (!offer(encodeForward, value) && fitsForward(value, best ? best.length - 1 : limit)) {
+      offer(encodeForward, rank(data, true, false));
+    }
+    offer(encodeMixed, rank(input, true, true, true));
   }
   return best;
 }
 
 export const isDense = text => typeof text === "string" &&
-  (isWideBody(text) || text.indexOf("(") !== text.lastIndexOf("("));
+  (isMixed(text) || isWideBody(text) || text.indexOf("(") !== text.lastIndexOf("("));
 
 export function decodeDense(text, maxCharacters, maxBytes) {
   if (text.length > Math.min(802, maxCharacters)) throw new Error("Dense frame too long");
+  if (isMixed(text)) return decodeDenseRank(decodeMixed(text), maxBytes, true, false, true);
   if (isForward(text)) return decodeDenseRank(decodeForward(text), maxBytes, true, true);
   if (isWideBody(text)) {
     const rank = decodeWideBody(text);

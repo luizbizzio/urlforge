@@ -312,3 +312,25 @@ export function unpackHeader(text, limit) {
   if (original < 0n || original >= shorterStrings(HAMR_RADIX, limit + 1)) throw new Error("Header limit");
   return [...unrankPayload(original, SAFE_FRAGMENT_ALPHABET, HAMR_RADIX)].reverse().join("");
 }
+
+function fits(rank, endings, limit) {
+  return limit >= 2 && rank < endings * shorterCompactPrefixes(WIDE, Math.min(802, limit));
+}
+export const fitsWide = (rank, limit) => fits(rank, END_RADIX, limit);
+export const fitsForward = (rank, limit) => fits(rank, N_ENDS, limit);
+
+// A second hash is part of the browser fragment. It must occur inside
+// the payload, never first or immediately after another hash.
+export const isMixed = text => text.includes("#");
+const MIXED = makeFormat(WIDE.alphabet, "#");
+export function encodeMixed(rank, limit) {
+  if (!rank || limit < 2) return null;
+  const text = writeCompact(rank, Math.min(802, limit), MIXED);
+  return text && !text.startsWith("#") && !text.includes("##") && isShareableCompact(text) ? text : null;
+}
+export function decodeMixed(text) {
+  if (text.length > 802 || !text.includes("#") || text.startsWith("#") || text.includes("##") ||
+      !ENDINGS.includes(text.at(-1)) || !isShareableCompact(text) ||
+      [...text].some(c => !MIXED.alphabet.includes(c))) throw new Error("Invalid mixed frame");
+  return readCompact(text,MIXED);
+}
