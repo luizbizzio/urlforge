@@ -148,6 +148,19 @@ test("planned streams use the existing decoder and count the copied confirmation
   assert.equal(restored.askBeforeOpening, true);
 });
 
+test("compression timing is optional, local to the result and preserved on confirmation", () => {
+  const url = "https://example.com/articles/test";
+  const base = "https://uf.do#";
+  for (const mode of ["auto", "fast", "forge", "hamr"]) {
+    const plain = createCompressionResult(url, base, mode);
+    const timed = createCompressionResult(url, base, mode, { measureTime: true });
+    assert.ok(Number.isFinite(timed.compressionMs) && timed.compressionMs >= 0);
+    assert.equal(plain.compressionMs, undefined);
+    assert.equal(timed.shortUrl, plain.shortUrl);
+    assert.equal(withLinkConfirmation(timed, base, true).compressionMs, timed.compressionMs);
+  }
+});
+
 test("confirmation can reuse a compressed payload and update every length field", () => {
   const input = "https://developer.mozilla.org/ja/docs/Glossary/IPv6";
   const base = "https://uf.do#";

@@ -36,13 +36,16 @@ export function withLinkConfirmation(result, shortUrlBase, askBeforeOpening) {
   return { ...result, ...linkFields(result.payload, result.originalCharacters, shortUrlBase, askBeforeOpening) };
 }
 
-export function createCompressionResult(input, shortUrlBase, mode = "auto", { askBeforeOpening = false } = {}) {
+export function createCompressionResult(input, shortUrlBase, mode = "auto", { askBeforeOpening = false, measureTime = false } = {}) {
   const validated = validateDestination(input);
+  const start = measureTime ? performance.now() : 0;
   const encoded = compressBestUrl(validated.normalizedUrl, mode);
+  const compressionMs = measureTime ? performance.now() - start : undefined;
   const originalCharacters = validated.normalizedUrl.length;
   const selected = encoded.trace.candidates[encoded.trace.selectedCandidate];
   return {
     ...validated,
+    ...(measureTime && { compressionMs }),
     payload: encoded.payload,
     payloadCharacters: encoded.payload.length,
     originalCharacters,

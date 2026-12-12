@@ -55,6 +55,8 @@ function renderResult() {
   if (!currentResult) return;
   elements["short-url"].value = currentResult.shortUrl;
   elements["final-chars"].textContent = message("charsUnit", { count: currentResult.finalShortUrlCharacters });
+  const ms = currentResult.compressionMs;
+  elements["compression-time"].textContent = ms < 0.1 ? "<0.1 ms" : `${ms.toFixed(1)} ms`;
   const savingKey = currentResult.savedCharacters >= 0 ? "savingsValue" : "noSavingsValue";
   elements["saved-chars"].textContent = message(savingKey, { count: Math.abs(currentResult.savedCharacters), percent: Math.abs(currentResult.savingsPercent).toFixed(1) });
   const qrTooLong = currentResult.finalShortUrlCharacters > QR_MAX_LINK_CHARACTERS;
@@ -165,15 +167,13 @@ elements["compress-form"].addEventListener("submit", async event => {
   try {
     const { createCompressionResult, withLinkConfirmation } = await import("./url-service.js");
     if (request !== compressionRequest || input !== elements["url-input"].value) return;
-    const result = currentResult?.input === input && currentResult.mode === mode
+    const result = !event.submitter && currentResult?.input === input && currentResult.mode === mode
       ? withLinkConfirmation(currentResult, config.shortUrlBase, askBeforeOpening)
-      : { ...createCompressionResult(input, config.shortUrlBase, mode, { askBeforeOpening }), input, mode };
+      : { ...createCompressionResult(input, config.shortUrlBase, mode, { askBeforeOpening, measureTime: true }), input, mode };
     const linkChanged = currentResult?.shortUrl !== result.shortUrl;
     currentResult = result;
-    if (linkChanged) {
-      releaseQr();
-      renderResult();
-    }
+    if (linkChanged) releaseQr();
+    renderResult();
     if (isShortcutPage && elements["compress-form"].hidden) elements["edit-shortcut-button"].hidden = false;
     setStatus("compressionSuccess");
   } catch (error) {

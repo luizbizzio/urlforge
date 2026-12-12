@@ -44,6 +44,7 @@ Prefer the usual way? Open [uf.do](https://uf.do/), paste your URL and select **
 | **Compress** | Turn a full HTTP or HTTPS URL into a compact, shareable link. |
 | **Compare** | See the final length and how many characters you actually saved. |
 | **Choose** | Use Automatic for the shortest available link, Fast for a quicker first result, or select URLForge or ha.mr. |
+| **Compare** | See how many characters you saved and how long compression took on your device. Switching modes updates both figures. |
 | **Share** | Copy the link or open it directly. |
 | **Preview** | Let the recipient inspect the full destination before opening it. |
 | **Create QR codes** | Download an SVG or a 512 or 1024 px PNG, generated locally. |
