@@ -42,9 +42,8 @@ Prefer the usual way? Open [uf.do](https://uf.do/), paste your URL and select **
 | Feature | What you can do |
 | :--- | :--- |
 | **Compress** | Turn a full HTTP or HTTPS URL into a compact, shareable link. |
-| **Compare** | See the final length and how many characters you actually saved. |
 | **Choose** | Use Automatic for the shortest available link, Fast for a quicker first result, or select URLForge or ha.mr. |
-| **Compare** | See how many characters you saved and how long compression took on your device. Switching modes updates both figures. |
+| **Compare** | Switch modes to compare the final link length, characters saved and compression time on your device. |
 | **Share** | Copy the link or open it directly. |
 | **Preview** | Let the recipient inspect the full destination before opening it. |
 | **Create QR codes** | Download an SVG or a 512 or 1024 px PNG, generated locally. |
@@ -69,7 +68,7 @@ https://uf.do#U_NxVYUTMm~:I{fYNP7m(5zZ75O[D$
 | :---: | :---: | :---: | :---: |
 | 65 characters | 30 characters | 44 characters | **21 characters (32.3%)** |
 
-The strange-looking part after `#` is not a random ID. It contains the information needed to rebuild that entire address. The example comes from a [real test fixture](test/compact-fragment.test.js). `example.com` is used as an illustrative destination.
+Everything after the first `#` carries the information needed to rebuild the address. The destination comes from a [test fixture](test/compact-fragment.test.js). The link above is what Automatic generates in v1.1.0.
 
 ### Four modes, one destination
 
@@ -78,7 +77,13 @@ The strange-looking part after `#` is not a random ID. It contains the informati
 - **URLForge** excludes standalone ha.mr candidates. Some Forge formats still use ha.mr for the origin or a directory prefix.
 - **ha.mr** uses the ha.mr codec with URLForge's 65-symbol alphabet and applicable compact wrappers. It rejects destinations it cannot restore exactly.
 
-Copy the entire link, including any punctuation at the end. Some messaging apps shorten the clickable portion of a pasted URL. Use a labeled hyperlink or QR code if that happens.
+Copy the entire link, including any additional `#` symbols and punctuation at the end. Some messaging apps shorten the clickable portion of a pasted URL. Use a labeled hyperlink or QR code if that happens.
+
+### What does Compression time measure?
+
+The timer measures how long the encoder runs on your device. When you focus the URL field, the browser starts preparing the models during idle time. If you click **Compress link** right away, the timer includes any setup the encoder still needs. Downloading the codec and generating a QR code happen outside the timer.
+
+To compare modes, keep the same URL in the field and change the mode. **Ask before opening** reuses the compressed data and keeps the original time.
 
 ### Let people see where they are going
 
@@ -443,6 +448,7 @@ Base64url has 64 symbols, meaning each digit can carry six bits. What if we use 
 | Compact fragment | 76 | 6.25 bits |
 | Expanded compact fragment | 79 | 6.30 bits |
 | Wide fragment | 87 | 6.44 bits |
+| Reverse model with an internal `#` | 88 | 6.46 bits |
 
 This is not the actual compression ratio. Format markers and restrictions reduce usable capacity. Even a small improvement matters when the goal is a shorter link.
 
@@ -618,7 +624,9 @@ npm run benchmark:suffix -- --base 'https://uf.do#'
 | [Hacker News sample](test/fixtures/hacker-news-2026-11-23.txt) | 98 | 60.94 | 36.41 | 40.25% |
 | **Overall** | **538** | **113.01** | **74.81** | **33.80%** |
 
-The table counts the link as copied. Browser serialization adds the root slash, bringing the overall mean to 75.81 characters. Of the 538 links, 486 became shorter, 8 stayed the same length and 44 became longer. All 538 restored the original browser-serialized URL.
+The table counts the link as copied. Browser serialization adds the root slash, bringing the overall mean to 75.81 characters. Compared with the original destinations, 486 links became shorter, 8 stayed the same length and 44 became longer. All 538 restored the original browser-serialized URL.
+
+Compared with [v1.0.1](https://github.com/luizbizzio/urlforge/releases/tag/v1.0.1) on the same 538 URLs, Automatic shortened 484 links and matched the other 54. The total fell from 44,729 to 40,250 characters, a **10.01% reduction**.
 
 ### Automatic compared with standalone ha.mr
 
