@@ -1,8 +1,23 @@
 import { compressBestUrl } from "../url-codec.js";
+import { prepareDenseStep } from "../dense-model.js";
+import { integerUrlProfileModel } from "../integer-url-codec.js";
+import { getContextModel } from "../compact-context-codec.js";
+import { prepareSuffixModel } from "../suffix-codec.js";
 import { INPUT_URL_MAX_BYTES } from "./config.js";
 import { CONFIRMATION_MARKER } from "./link-fragment.js";
 
 const encoder = new TextEncoder();
+
+// These lazy tables are only needed by the full selector. Prepare at most
+// one per step, without encoding or storing a user's input.
+const additionalModels = [integerUrlProfileModel, getContextModel, prepareSuffixModel];
+export function prepareCompressionStep(mode) {
+  if (mode === "hamr") return true;
+  if (!prepareDenseStep(mode)) return false;
+  if (mode === "fast") return true;
+  additionalModels.shift()?.();
+  return additionalModels.length === 0;
+}
 
 export class UrlInputError extends Error {
   constructor(code) { super(code); this.name = "UrlInputError"; this.code = code; }

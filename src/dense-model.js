@@ -19,12 +19,14 @@ function resolver(frozen) {
     }
     throw new Error("Missing dense model data");
   }
-  function load() {
+  function* load() {
     const data = frozen.data.replaceAll("-", "+").replaceAll("_", "/");
     const raw = atob(data);
     bytes = new Uint8Array(raw.length);
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
     const p = {i:0};
+    let rows = 0;
+    yield;
     for (let depth = 0; depth <= 7; depth++) {
       const table = new Map(), mod = 128 ** depth;
       let key = 0;
@@ -33,6 +35,7 @@ function resolver(frozen) {
         table.set(key, p.i);
         read(p);
         for (let j = read(p); j > 0; j--) { read(p); read(p); }
+        if (++rows % 2048 === 0) yield;
       }
       levels.push({ table, mod });
     }
@@ -68,10 +71,27 @@ function resolver(frozen) {
     return result;
   }
 
-  return function resolve(history) {
-    if (!levels.length) load();
+  // Idle preparation and synchronous callers share one cursor. A request
+  // arriving mid-load finishes the remaining rows before reading any level.
+  let pending = load();
+  function prepare() {
+    if (pending && pending.next().done) pending = null;
+    return !pending;
+  }
+  function resolve(history) {
+    if (pending) {
+      for (const _ of pending) { /* Finish indexing synchronously. */ }
+      pending = null;
+    }
     return get(history, 7);
-  };
+  }
+  return { resolve, prepare };
 }
-export const resolveDense = resolver(frozen);
-export const resolveForward = resolver(forwardModel);
+const primary = resolver(frozen);
+const forward = resolver(forwardModel);
+export const resolveDense = primary.resolve;
+export const resolveForward = forward.resolve;
+
+export function prepareDenseStep(mode) {
+  return primary.prepare() && (mode === "fast" || forward.prepare());
+}

@@ -132,6 +132,38 @@ function showRedirectCard() {
   root.dataset.entryReady = "";
 }
 
+// Wait for editing intent so visits that only open a link stay lazy.
+const whenIdle = window.requestIdleCallback
+  ? callback => window.requestIdleCallback(callback, { timeout: 300 })
+  : callback => setTimeout(callback, 16);
+let preparing = false;
+let preparedMode;
+function prepareCompression() {
+  const mode = elements.codec.value;
+  if (preparing || isCompressing || mode === "hamr" || preparedMode === "auto" ||
+      (mode === "fast" && preparedMode === "fast")) return;
+  preparing = true;
+  import("./url-service.js").then(async ({ prepareCompressionStep }) => {
+    while (true) {
+      const deadline = await new Promise(whenIdle);
+      const current = elements.codec.value;
+      if (isCompressing || elements["app-view"].hidden || current === "hamr") return;
+      const stop = performance.now() + 5;
+      do {
+        if (prepareCompressionStep(current)) {
+          preparedMode = current === "fast" ? "fast" : "auto";
+          return;
+        }
+      } while (performance.now() < stop && (!deadline || deadline.timeRemaining() > 1));
+    }
+  }).catch(() => {
+    // The normal submit path handles module loading errors.
+  }).finally(() => {
+    preparing = false;
+  });
+}
+
+elements["url-input"].addEventListener("focus", prepareCompression);
 elements["example-button"].addEventListener("click", () => {
   elements["url-input"].value = "https://en.wikipedia.org/wiki/List_of_Internet_top-level_domains";
   renderCounter();
@@ -142,12 +174,14 @@ function recompressWithOptions() {
 }
 
 elements.codec.addEventListener("change", recompressWithOptions);
+elements.codec.addEventListener("change", prepareCompression);
 confirmationOption.addEventListener("change", () => {
   try { window.localStorage.setItem(confirmationPreferenceKey, String(confirmationOption.checked)); }
   catch { /* Storage is optional for compression. */ }
   recompressWithOptions();
 });
 elements["url-input"].addEventListener("input", () => {
+  if (elements["url-input"].value) prepareCompression();
   hasSubmitted = false;
   isCompressing = false;
   compressionRequest++;

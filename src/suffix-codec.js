@@ -59,8 +59,12 @@ function buildModel(keys) {
   return { total: MODEL_SCALE, starts, frequencies, symbolAt: suffixSymbolAt };
 }
 
-export function suffixModelForHistory(triple) {
+export function prepareSuffixModel() {
   contextCounts ??= readContextCounts();
+}
+
+export function suffixModelForHistory(triple) {
+  if (!contextCounts) prepareSuffixModel();
   const slot = Math.imul(triple, 0x9e3779b1) >>> 19;
   if (recentKeys[slot] === triple) return recentModels[slot];
   const keys = suffixContexts(String.fromCharCode(triple & 127), String.fromCharCode((triple >>> 7) & 127), String.fromCharCode(triple >>> 14));
