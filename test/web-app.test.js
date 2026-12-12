@@ -136,7 +136,9 @@ test("planned streams use the existing decoder and count the copied confirmation
   const input = "https://developer.mozilla.org/en-US/docs/Web/API/HTMLTableCellElement/scope";
   const config = resolvePublicConfig({ PUBLIC_SHORT_URL_BASE: "https://uf.do/#" }, localLocation);
   const result = createCompressionResult(input, config.shortUrlBase, "auto", { askBeforeOpening: true });
-  assert.equal(result.selectedRepresentation, "plannedStream");
+  const planned = result.trace.candidates.plannedStream.payload;
+  assert.equal(resolvePayloadFragment("#:" + planned).destination, input);
+  assert.ok(result.payload.length <= planned.length);
   assert.ok(result.shortUrl.startsWith("https://uf.do#:"));
   assert.equal(result.finalShortUrlCharacters, result.shortUrl.length);
   const parsed = new URL(result.shortUrl);

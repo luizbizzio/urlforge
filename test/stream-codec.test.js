@@ -82,8 +82,8 @@ test("dense framing preserves all codec tags and keeps the trailing hyphen in an
   const url = fixtures[0][0];
   for (const askBeforeOpening of [false, true]) {
     const result = createCompressionResult(url, base, "auto", { askBeforeOpening });
-    assert.equal(result.selectedRepresentation, "prefixedUrl");
-    assert.equal(result.payload, "I?r!eRH6sT-");
+    assert.equal(result.trace.candidates.prefixedUrl.payload, "I?r!eRH6sT-");
+    assert.ok(result.payload.length <= result.trace.candidates.prefixedUrl.payload.length);
     const autolink = result.shortUrl.replace(/[?!.,:*_~]+$/, "");
     assert.equal(autolink, result.shortUrl);
     assert.deepEqual(resolvePayloadFragment(new URL(autolink).hash), {

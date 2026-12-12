@@ -1,3 +1,4 @@
+import { tldBitLength } from "../vendor/ha.mr/docs/compress.js";
 import { COMPACT_FRAGMENT_MARKERS, EXPANDED_FRAGMENT_MARKERS, SAFE_FRAGMENT_ALPHABET, decodeRadixInteger, encodeRadixInteger, isCompactFragment, isExpandedCompactFragment } from "./output-encoding.js";
 
 // The enumerative formats use at least one new digit before the ending.
@@ -220,4 +221,94 @@ export function decodeCompactFragment(payload, limit) {
   } else plain = unrankPayload(rank >> (expanded ? 2n : 1n), LEGACY, LEGACY_RADIX);
   if (plain.length > limit) throw new Error("Compact fragment exceeds decoded limit");
   return plain;
+}
+
+// High density spelling for the exact text copied or pasted into a browser.
+// At least one of the six extra symbols is required. The set is disjoint
+// from other frames so these digits need no explicit marker.
+const WIDE = makeFormat(EXPANDED.alphabet + "()", "[]^{}|");
+export const isWideBody = s => typeof s === "string" && /[\[\]^{}|]/.test(s);
+export function encodeWideBody(rank, limit) {
+  if (rank <= 0n) return null;
+  const text = writeCompact(rank, Math.min(802, limit), WIDE);
+  return text && isShareableCompact(text) ? text : null;
+}
+export function decodeWideBody(s) {
+  if (s.length > 802 || !isWideBody(s) || !ENDINGS.includes(s.at(-1)) ||
+      !isShareableCompact(s) || [...s].some(c => !WIDE.alphabet.includes(c))) {
+    throw new Error("Invalid wide body");
+  }
+  return readCompact(s, WIDE);
+}
+
+// A non-alphanumeric ending distinguishes the forward model from the reverse model.
+const FORWARD_ENDS = "-+=$@/&";
+const N_ENDS = BigInt(FORWARD_ENDS.length);
+export const isForward = text => isWideBody(text) && FORWARD_ENDS.includes(text.at(-1));
+export function encodeForward(rank, limit) {
+  if (!rank || limit < 2) return null;
+  const body = writePrefix(rank / N_ENDS, Math.min(802, limit), WIDE);
+  if (!body) return null;
+  const text = body + FORWARD_ENDS[Number(rank % N_ENDS)];
+  return isShareableCompact(text) ? text : null;
+}
+export function decodeForward(text) {
+  if (!isForward(text) || text.length > 802 || !isShareableCompact(text) ||
+      [...text].some(c => !WIDE.alphabet.includes(c))) throw new Error("Invalid forward frame");
+  return readPrefix(text, WIDE) * N_ENDS + BigInt(FORWARD_ENDS.indexOf(text.at(-1)));
+}
+
+// Version zero, no port, no index suffix. Preserve the variable-length TLD,
+// www, scheme and everything following the absent index bit.
+const MARKED_ENDS = "^|{[}]";
+const OTHER_ENDS = "_~!*.,;?':()";
+export const isPackedHeader = text => isWideBody(text) &&
+  (MARKED_ENDS + OTHER_ENDS).includes(text.at(-1));
+
+function headerOffset(k) {
+  return 6n * shorterStrings(WIDE.radix, k) + 12n * shorterCompactPrefixes(WIDE, k);
+}
+
+export function encodePackedHeader(body, limit) {
+  if (limit < 2 || !body || body.length > 802) return null;
+  const n = rankPayload([...body].reverse().join(""), SAFE_FRAGMENT_ALPHABET, HAMR_RADIX) + 1n;
+  if (n & 3n) return null;
+  const data = n >> 2n;
+  const bit = 1n << BigInt(tldBitLength(data) + 2);
+  if (data & bit) return null;
+  const rank = (data & (bit - 1n)) | ((data >> 1n) & -bit);
+  let k = estimatedDigits(rank, WIDE.radix);
+  while (k > 1 && rank < headerOffset(k)) k--;
+  while (rank >= headerOffset(k + 1)) k++;
+  if (k >= Math.min(limit, 802)) return null;
+  const local = rank - headerOffset(k);
+  const split = 6n * WIDE.radix ** BigInt(k);
+  let text;
+  if (local < split) {
+    text = encodeRadixInteger(local / 6n, WIDE.alphabet).padStart(k, WIDE.alphabet[0]) +
+      MARKED_ENDS[Number(local % 6n)];
+  } else {
+    const rest = local - split;
+    text = writePrefix(shorterCompactPrefixes(WIDE, k) + rest / 12n, k + 1, WIDE) +
+      OTHER_ENDS[Number(rest % 12n)];
+  }
+  return isShareableCompact(text) ? text : null;
+}
+
+export function unpackHeader(text, limit) {
+  if (!isPackedHeader(text) || text.length < 2 || text.length > Math.min(802, limit) ||
+      !isShareableCompact(text) || [...text].some(c => !WIDE.alphabet.includes(c))) {
+    throw new Error("Invalid packed header");
+  }
+  const k = text.length - 1;
+  const end = MARKED_ENDS.indexOf(text.at(-1));
+  const rank = end >= 0
+    ? headerOffset(k) + decodeRadixInteger(text.slice(0, -1), WIDE.alphabet) * 6n + BigInt(end)
+    : 6n * shorterStrings(WIDE.radix, k + 1) + readPrefix(text, WIDE) * 12n +
+      BigInt(OTHER_ENDS.indexOf(text.at(-1)));
+  const bit = 1n << BigInt(tldBitLength(rank) + 2);
+  const data = (rank & (bit - 1n)) | ((rank & -bit) << 1n);
+  const original = (data << 2n) - 1n;
+  if (original < 0n || original >= shorterStrings(HAMR_RADIX, limit + 1)) throw new Error("Header limit");
+  return [...unrankPayload(original, SAFE_FRAGMENT_ALPHABET, HAMR_RADIX)].reverse().join("");
 }

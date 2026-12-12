@@ -9,7 +9,7 @@ import { compress as compressHaMr } from "../vendor/ha.mr/docs/compress.js";
 
 const base = "https://bench.example/#";
 
-test("compact links carry both a Forge frame and a locked ha.mr frame", () => {
+test("compact fixtures preserve their frame and the shortest result opens", () => {
   const fixtures = [
     [
       "https://example.com/articles/550e8400-e29b-41d4-a716-446655440000",
@@ -22,11 +22,12 @@ test("compact links carry both a Forge frame and a locked ha.mr frame", () => {
   ];
   for (const [url, compact, legacy] of fixtures) {
     const encoded = createCompressionResult(url, base);
-    assert.equal(encoded.payload, compact);
-    assert.equal(encoded.selectedRepresentation, "compactFragment");
+    assert.ok(encoded.payload.length <= compact.length);
+    assert.equal(resolvePayloadFragment(new URL(base + compact).hash).destination, url);
+    assert.equal(encodeCompactFragment(legacy, legacy.includes(".") ? undefined : legacy, 8192), compact);
     assert.ok(compact.length < legacy.length);
     assert.equal(decodeCompactFragment(compact, 8192), legacy);
-    assert.equal(resolvePayloadFragment(new URL(base + compact).hash).destination, url);
+    assert.equal(resolvePayloadFragment(new URL(base + encoded.payload).hash).destination, url);
     assert.equal(resolvePayloadFragment(new URL(base + legacy).hash).destination, url);
   }
 });

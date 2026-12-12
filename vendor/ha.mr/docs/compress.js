@@ -657,3 +657,7 @@ export function decompress (input, alphabet) {
 
   return output;
 }
+
+export function tldBitLength(number) {
+  return tldEncode[huffmanDecode(number, tldDecode).digit].length;
+}

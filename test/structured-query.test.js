@@ -9,12 +9,13 @@ const base = "https://uf.do/#";
 test("structured query links restore duplicate keys, case-sensitive escapes and the empty fragment", () => {
   const href = "https://www.gov.uk/guidance/find-a-job?x=%2f&x=%2F#";
   const result = createCompressionResult(href, base, "auto", { askBeforeOpening: true });
-  assert.equal(result.selectedRepresentation, "structuredQuery");
-  assert.equal(result.payload, "AA:eAX7qHS=NBZkx4Ef4.M:*;rzUMO=");
+  const candidate = result.trace.candidates.structuredQuery.payload;
+  assert.ok(result.payload.length <= candidate.length);
+  assert.equal(candidate, "AA:eAX7qHS=NBZkx4Ef4.M:*;rzUMO=");
   assert.deepEqual(resolvePayloadFragment(new URL(result.shortUrl).hash), {
     ok: true, destination: href, destinationScheme: "https", askBeforeOpening: true
   });
-  assert.throws(() => decodeStructuredQuery(result.payload, result.payload.length, href.length - 1), /limit/);
+  assert.throws(() => decodeStructuredQuery(candidate, candidate.length, href.length - 1), /limit/);
 });
 
 test("structured query preserves empty fields, flags, extra equals, and values repeated within the URL", () => {

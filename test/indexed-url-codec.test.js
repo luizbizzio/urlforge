@@ -12,9 +12,11 @@ const fixtures = [
 
 test("indexed formats keep stable wire fixtures and open in confirmation mode", () => {
   for (const [url, representation, payload] of fixtures) {
-    assert.equal(createCompressionResult(url, base).selectedRepresentation, representation);
+    const encode = representation === "indexedRoute" ? encodeIndexedRoute : encodeUrlDictionary;
+    assert.equal(encode(new URL(url), 8192), payload);
+    assert.equal(resolvePayloadFragment("#:" + payload).destination, url);
     const result = createCompressionResult(url, base, "auto", { askBeforeOpening: true });
-    assert.equal(result.payload, payload);
+    assert.ok(result.payload.length <= payload.length);
     assert.equal(result.shortUrl.replace(/[?!.,:*_~]+$/, ""), result.shortUrl);
     assert.deepEqual(resolvePayloadFragment(new URL(result.shortUrl).hash), {
       ok: true, destination: url, destinationScheme: "https", askBeforeOpening: true

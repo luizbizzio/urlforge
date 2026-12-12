@@ -1,9 +1,10 @@
+import { encodeDense, decodeDense, isDense } from "./dense-codec.js";
 import { compressExactBody } from "./codec.js";
 import { normalizeUrlForComparison } from "./hamr-audit.js";
 import { compressMetaV7, decodeForgeBody, isExactPayload, META_DATA_ALPHABET, META_EXACT_PREFIX, META_LIMITS, MetaCodecError, parseMetaInput, tryDecompress as tryLegacy } from "./meta-codec.js";
 import { decodeSuffix, encodeSuffix } from "./suffix-codec.js";
 import { decodeIdentifierSuffix, encodeIdentifierSuffix } from "./identifier-suffix.js";
-import { decodeCompactFragment, encodeCompactFragment, encodeExpandedCompactFragment, encodeHeaderCompactFragment } from "./compact-fragment.js";
+import { encodePackedHeader, unpackHeader, isPackedHeader, decodeCompactFragment, encodeCompactFragment, encodeExpandedCompactFragment, encodeHeaderCompactFragment } from "./compact-fragment.js";
 import { isCompactFragment } from "./output-encoding.js";
 import { decodeStream, encodePlannedStream, encodePrefixedUrl, encodeStatisticalUrl, encodeStream, isStreamPayload } from "./stream-codec.js";
 import { decodeIndexedUrl, encodeIndexedRoute, encodeUrlDictionary, isIndexedUrlPayload } from "./indexed-url-codec.js";
@@ -33,7 +34,8 @@ const STREAM_ENCODERS = [
   ["structuredQuery", encodeStructuredQuery],
   ["plannedStream", encodePlannedStream],
   ["compactContext", (url, limit) => encodeCompactContext(url, limit, undefined, true)],
-  ["combined", (url, limit) => encodeMixture(url, limit, true)]
+  ["combined", (url, limit) => encodeMixture(url, limit, true)],
+  ["dense", encodeDense]
 ];
 function decodePaired(payload, limit, maxBytes) {
   if (payload.length > limit) throw new Error("Paired frame exceeds the character limit");
@@ -42,6 +44,7 @@ function decodePaired(payload, limit, maxBytes) {
 }
 
 const STREAM_DECODERS = [
+  [isDense, decodeDense],
   [payload => typeof payload === "string" && payload.includes("("), decodePaired],
   [isCombinedPayload, decodeMixture],
   [isCompactContextPayload, decodeCompactContext],
@@ -139,6 +142,13 @@ function manualHamr(url) {
 }
 
 export function compressBestUrl(input, mode = "auto") {
+  if (mode === "fast") {
+    const url = parseMetaInput(input);
+    const payload = encodeDense(url, META_LIMITS.maxPayloadCharacters, true);
+    if (!payload) return compressBestUrl(input, "auto");
+    const dense = { name: "dense", family: "forge", representation: "dense", payload, payloadCharacters: payload.length };
+    return { payload, trace: { normalizedUrl: url.href, selectedCandidate: "dense", selectedFamily: "forge", candidates: { dense } } };
+  }
   if (mode !== "auto" && mode !== "forge" && mode !== "hamr") throw new TypeError("Unknown compression mode");
   const url = parseMetaInput(input);
   const candidates = [];
@@ -199,6 +209,13 @@ export function compressBestUrl(input, mode = "auto") {
       }
     }
   }
+  if (haMr && mode === "auto") {
+    const payload = encodePackedHeader(haMr.payload, Math.min(selected.payload.length - 1, limit));
+    if (payload) {
+      selected = { name: "packedHeader", family: haMr.family, representation: "packedHeader", payload };
+      candidates.push(selected);
+    }
+  }
   if (selected.payload.length > limit) throw publicError("ENCODED_PAYLOAD_TOO_LARGE", "Compressed payload exceeds the character limit.");
   return {
     payload: selected.payload,
@@ -213,6 +230,7 @@ export function compressBestUrl(input, mode = "auto") {
 
 export function tryDecompress(payload) {
   try {
+    if (isPackedHeader(payload)) return tryLegacy(unpackHeader(payload, META_LIMITS.maxPayloadCharacters));
     const readStream = STREAM_DECODERS.find(([matches]) => matches(payload))?.[1];
     if (readStream) {
       const url = readStream(payload, META_LIMITS.maxPayloadCharacters, META_LIMITS.maxDecompressedUrlBytes);

@@ -46,10 +46,10 @@ test("compact context marks a separate frame and preserves URL spelling", () => 
   }
 });
 
-test("Auto can choose the compact model and reserve the confirmation marker", () => {
+test("Auto compares the compact model and reserve the confirmation marker", () => {
   const href = "https://developer.mozilla.org/ja/docs/Games/Techniques";
   const result = createCompressionResult(href, "https://uf.do/#", "auto", { askBeforeOpening: true });
-  assert.equal(result.selectedRepresentation, "compactContext");
+  assert.ok(result.payload.length <= result.trace.candidates.compactContext.payload.length);
   assert.equal(resolvePayloadFragment(new URL(result.shortUrl).hash).destination, href);
 });
 
@@ -60,8 +60,10 @@ test("both combined representations survive the public API and confirmation mark
   ];
   for (const [href, tag] of cases) {
     const result = createCompressionResult(href, "https://uf.do#", "auto", { askBeforeOpening: true });
-    assert.equal(result.selectedRepresentation, "combined");
-    assert.equal(decodePair(result.payload) & 3n, 2n * tag + 1n);
+    const combined = result.trace.candidates.combined.payload;
+    assert.ok(result.payload.length <= combined.length);
+    assert.equal(resolvePayloadFragment("#:" + combined).destination, href);
+    assert.equal(decodePair(combined) & 3n, 2n * tag + 1n);
     const decoded = resolvePayloadFragment(new URL(result.shortUrl).hash);
     assert.equal(decoded.destination, href);
     assert.equal(decoded.askBeforeOpening, true);
