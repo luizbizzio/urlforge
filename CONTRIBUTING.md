@@ -2,7 +2,7 @@
 
 Use Node.js 20.19 or newer. Run `npm ci`, `npm run dev`, and `npm test`. Use `npm run build` to check the production bundle.
 
-Start with [the mode selector](src/url-codec.js) to see which encoders compete. The [dense codec](src/dense-codec.js) implements the primary model used by Fast and the additional models available to Automatic. The [fragment encoder](src/compact-fragment.js) defines how those results fit into a link.
+Start with the [codec guide](README.md#how-compression-works) and [selector](src/url-codec.js) to see which encoders compete. Both URLForge modes use the same selector. The [Unicode encoder](src/web/unicode-fragment.js) repacks the winning ASCII payload for Unicode links.
 
 ## Review a change
 

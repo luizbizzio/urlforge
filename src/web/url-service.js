@@ -5,6 +5,7 @@ import { getContextModel } from "../compact-context-codec.js";
 import { prepareSuffixModel } from "../suffix-codec.js";
 import { INPUT_URL_MAX_BYTES } from "./config.js";
 import { CONFIRMATION_MARKER } from "./link-fragment.js";
+import { encodeUnicodeFragment } from "./unicode-fragment.js";
 
 const encoder = new TextEncoder();
 
@@ -38,10 +39,11 @@ export function validateDestination(input, maxBytes = INPUT_URL_MAX_BYTES) {
 function linkFields(payload, originalCharacters, shortUrlBase, askBeforeOpening) {
   const marker = askBeforeOpening ? CONFIRMATION_MARKER : "";
   const shortUrl = `${shortUrlBase}${marker}${payload}`;
-  const savedCharacters = originalCharacters - shortUrl.length;
+  const finalShortUrlCharacters = Array.from(shortUrl).length;
+  const savedCharacters = originalCharacters - finalShortUrlCharacters;
   return {
     shortUrl,
-    finalShortUrlCharacters: shortUrl.length,
+    finalShortUrlCharacters,
     savedCharacters,
     savingsPercent: originalCharacters ? savedCharacters / originalCharacters * 100 : 0
   };
@@ -54,17 +56,19 @@ export function withLinkConfirmation(result, shortUrlBase, askBeforeOpening) {
 export function createCompressionResult(input, shortUrlBase, mode = "auto", { askBeforeOpening = false, measureTime = false } = {}) {
   const validated = validateDestination(input);
   const start = measureTime ? performance.now() : 0;
-  const encoded = compressBestUrl(validated.normalizedUrl, mode);
+  const unicode = mode === "unicode";
+  const encoded = compressBestUrl(validated.normalizedUrl, unicode ? "auto" : mode);
+  const payload = unicode ? encodeUnicodeFragment(encoded.payload) : encoded.payload;
   const compressionMs = measureTime ? performance.now() - start : undefined;
   const originalCharacters = validated.normalizedUrl.length;
   const selected = encoded.trace.candidates[encoded.trace.selectedCandidate];
   return {
     ...validated,
     ...(measureTime && { compressionMs }),
-    payload: encoded.payload,
-    payloadCharacters: encoded.payload.length,
+    payload,
+    payloadCharacters: Array.from(payload).length,
     originalCharacters,
-    ...linkFields(encoded.payload, originalCharacters, shortUrlBase, askBeforeOpening),
+    ...linkFields(payload, originalCharacters, shortUrlBase, askBeforeOpening),
     selectedFamily: encoded.trace.selectedFamily === "ha.mr" ? "hamr" : "forge",
     selectedRepresentation: selected?.representation || null,
     trace: encoded.trace

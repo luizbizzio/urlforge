@@ -16,13 +16,28 @@ const incomingDestination = readShortcutDestination(window.location, basePath);
 const isShortcutPage = incomingDestination !== null || window.location.pathname.replace(/\/$/, "").toLowerCase() === shortcutPath.toLowerCase();
 const confirmationOption = elements["ask-before-opening"];
 const confirmationPreferenceKey = "urlforge-ask-before-opening";
+const modePreferenceKey = "urlforge-mode";
 let currentResult = null, currentQr = null, qrPreviewUrl = null;
 let compressionRequest = 0;
 let hasSubmitted = false;
 let isCompressing = false;
 
-try { confirmationOption.checked = window.localStorage.getItem(confirmationPreferenceKey) === "true"; }
-catch { /* The option still works when storage is unavailable. */ }
+function readPreference(key) {
+  try { return window.localStorage.getItem(key); }
+  catch { return null; }
+}
+
+function savePreference(key, value) {
+  try { window.localStorage.setItem(key, value); }
+  catch { /* Both controls still work without persistent storage. */ }
+}
+
+// Restore only modes offered by this version, before the shortcut auto-submits.
+const savedMode = readPreference(modePreferenceKey);
+if (Array.from(elements.codec.options).some(option => option.value === savedMode)) {
+  elements.codec.value = savedMode;
+}
+confirmationOption.checked = readPreference(confirmationPreferenceKey) === "true";
 
 const errorMessageKey = error => {
   const code = error?.code;
@@ -54,6 +69,7 @@ function renderCounter() {
 function renderResult() {
   if (!currentResult) return;
   elements["short-url"].value = currentResult.shortUrl;
+  elements["unicode-note"].hidden = currentResult.mode !== "unicode";
   elements["final-chars"].textContent = message("charsUnit", { count: currentResult.finalShortUrlCharacters });
   const ms = currentResult.compressionMs;
   elements["compression-time"].textContent = ms < 0.1 ? "<0.1 ms" : `${ms.toFixed(1)} ms`;
@@ -97,8 +113,8 @@ async function handleRedirect() {
   }
   root.dataset.entry = "redirect";
   elements["redirect-back"].hidden = true;
-  const { payload, askBeforeOpening } = readLinkFragment(hash);
   try {
+    const { payload, askBeforeOpening } = readLinkFragment(hash);
     const decode = payload.includes("(") || isExactPayload(payload) || isCompactFragment(payload) ? (await import("../url-codec.js")).tryDecompress : tryLegacy;
     if (window.location.hash !== hash) return;
     const result = decode(payload);
@@ -137,11 +153,9 @@ const whenIdle = window.requestIdleCallback
   ? callback => window.requestIdleCallback(callback, { timeout: 300 })
   : callback => setTimeout(callback, 16);
 let preparing = false;
-let preparedMode;
+let prepared = false;
 function prepareCompression() {
-  const mode = elements.codec.value;
-  if (preparing || isCompressing || mode === "hamr" || preparedMode === "auto" ||
-      (mode === "fast" && preparedMode === "fast")) return;
+  if (preparing || prepared || isCompressing || elements.codec.value === "hamr") return;
   preparing = true;
   import("./url-service.js").then(async ({ prepareCompressionStep }) => {
     while (true) {
@@ -150,8 +164,8 @@ function prepareCompression() {
       if (isCompressing || elements["app-view"].hidden || current === "hamr") return;
       const stop = performance.now() + 5;
       do {
-        if (prepareCompressionStep(current)) {
-          preparedMode = current === "fast" ? "fast" : "auto";
+        if (prepareCompressionStep("auto")) {
+          prepared = true;
           return;
         }
       } while (performance.now() < stop && (!deadline || deadline.timeRemaining() > 1));
@@ -173,11 +187,13 @@ function recompressWithOptions() {
   if (hasSubmitted && elements["url-input"].value.trim()) elements["compress-form"].requestSubmit();
 }
 
-elements.codec.addEventListener("change", recompressWithOptions);
-elements.codec.addEventListener("change", prepareCompression);
+elements.codec.addEventListener("change", () => {
+  savePreference(modePreferenceKey, elements.codec.value);
+  recompressWithOptions();
+  prepareCompression();
+});
 confirmationOption.addEventListener("change", () => {
-  try { window.localStorage.setItem(confirmationPreferenceKey, String(confirmationOption.checked)); }
-  catch { /* Storage is optional for compression. */ }
+  savePreference(confirmationPreferenceKey, String(confirmationOption.checked));
   recompressWithOptions();
 });
 elements["url-input"].addEventListener("input", () => {
@@ -282,7 +298,7 @@ elements["download-png"].addEventListener("click", async () => {
 if (isShortcutPage) {
   root.dataset.entry = "shortcut";
   document.title = "Compress a link · URLForge";
-  elements["shortcut-options"].append(elements["confirmation-option"]);
+  elements["shortcut-options"].append(elements["codec-option"], elements["confirmation-option"]);
   elements["shortcut-options"].hidden = false;
   if (incomingDestination !== null) window.history.replaceState({ urlForgeShortcut: incomingDestination }, "", shortcutPath);
   const destination = window.history.state?.urlForgeShortcut;

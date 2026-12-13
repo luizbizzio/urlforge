@@ -9,7 +9,7 @@ const xmlEscape = value => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;"
 
 export function createQrModel(shortUrl) {
   if (typeof shortUrl !== "string" || !shortUrl) throw new QrCodeError("INVALID_QR_CONTENT");
-  if (shortUrl.length > QR_MAX_LINK_CHARACTERS) throw new QrCodeError("QR_TOO_LONG");
+  if (Array.from(shortUrl).length > QR_MAX_LINK_CHARACTERS) throw new QrCodeError("QR_TOO_LONG");
   try {
     const encoded = encode(shortUrl, { ecc: "M", boostEcc: true, border: 4 });
     return Object.freeze({ content: shortUrl, size: encoded.size, version: encoded.version, data: encoded.data });

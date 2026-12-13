@@ -1,6 +1,6 @@
 {
   "name": "url-forge-lab",
-  "version": "0.1.0",
+  "version": "1.2.0",
   "description": "A reversible, client-side URL compressor and static web app.",
   "private": true,
   "license": "Apache-2.0",

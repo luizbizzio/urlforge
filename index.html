@@ -85,12 +85,11 @@
                     <button class="button secondary" id="clear-button" type="button">Clear</button>
                   </div>
                   <div class="codec-tools">
-                    <label class="codec-control" for="codec">
-                      <span>Codec</span>
-                      <select id="codec">
-                        <option value="auto" selected>Automatic</option>
-                        <option value="forge">URLForge</option>
-                        <option value="fast">Fast</option>
+                    <label id="codec-option" class="codec-control" for="codec">
+                      <span>Mode</span>
+                      <select id="codec" autocomplete="off">
+                        <option value="auto" selected>URLForge</option>
+                        <option value="unicode">URLForge Unicode</option>
                         <option value="hamr">ha.mr</option>
                       </select>
                     </label>
@@ -108,6 +107,7 @@
                   <button class="text-button shortcut-edit" id="edit-shortcut-button" type="button" hidden>Edit original URL</button>
                 </div>
                 <textarea id="short-url" readonly rows="2" spellcheck="false" aria-labelledby="result-title"></textarea>
+                <p id="unicode-note" hidden>Some apps expand Unicode links into longer percent-encoded URLs. For wider compatibility, choose URLForge.</p>
                 <dl class="metrics">
                   <div><dt>Final link</dt><dd id="final-chars"></dd></div>
                   <div><dt>Savings</dt><dd id="saved-chars"></dd></div>
@@ -143,7 +143,7 @@
             <h2 id="help-title">How URL compression works</h2>
             <details>
               <summary>Can I compress from the address bar?</summary>
-              <p>Put <code>uf.do/</code> before a full URL. For example, enter <code>uf.do/https://example.com/page</code> to open a page with the compressed link ready to copy.</p>
+              <p>Put <code>uf.do/</code> before a full URL. For example, enter <code>uf.do/https://example.com/page</code> to get a link ready to copy. You can change the mode on the result page. Your browser remembers the last mode you chose here or on the home page.</p>
             </details>
             <details>
               <summary>Where is the destination stored?</summary>
@@ -154,8 +154,8 @@
               <p>Repeated words and parameters tend to compress well. Very short URLs or random IDs have less room for savings. The result compares both addresses, including the short domain.</p>
             </details>
             <details>
-              <summary>Which codec should I choose?</summary>
-              <p>Choose Automatic for the shortest available link or Fast for a quicker result. URLForge and ha.mr limit which formats compete.</p>
+              <summary>Which mode should I choose?</summary>
+              <p>URLForge compares several formats, including ha.mr, and picks the shortest ASCII link it finds. URLForge Unicode packs the same result into fewer visible characters. Choose ha.mr to use that codec alone.</p>
             </details>
           </section>
         </section>

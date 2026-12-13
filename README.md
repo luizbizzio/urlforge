@@ -10,9 +10,14 @@
   <img src="https://img.shields.io/badge/account-not_required-lightgrey?style=flat-square" alt="No account required" />
 </div>
   <br /><br />
-  
+
   <a href="https://uf.do/"><img src="assets/urlforge-cover.png" alt="URLForge website preview" width="100%" /></a>
 
+**Using URLForge** · [Quick start](#the-shortest-way-to-shorten-a-link) · [Choose a mode](#choose-a-mode) · [Privacy](#what-about-privacy) · [Run locally](#run-locally)
+
+**Inside the codec** · [Architecture](#how-compression-works) · [Output alphabets](#output-alphabets) · [Candidate selection](#candidate-selection) · [Base32768](#how-urlforge-unicode-works) · [Decoding](#decoding-a-link)
+
+**Benchmarks** · [Three modes](#benchmarks) · [Unseen domains](#urlforge-unicode-compared-with-the-default) · [Reproduce the benchmark](#reproduce-the-repository-benchmark) · [Standalone ha.mr](#automatic-compared-with-standalone-hamr)
 
 ## The shortest way to shorten a link
 
@@ -30,7 +35,7 @@ becomes:
 uf.do/https://example.com/articles/technology?source=newsletter
 ```
 
-URLForge opens a result page with the compressed link ready to copy. You can also edit the original address, change the compression mode or create a QR code.
+The result page opens with the link ready to copy. Change **Mode** to recompress it immediately. The shortcut and home page remember your last mode and **Ask before opening** setting when local storage is available.
 
 Prefer the usual way? Open [uf.do](https://uf.do/), paste your URL and select **Compress link**.
 
@@ -42,7 +47,7 @@ Prefer the usual way? Open [uf.do](https://uf.do/), paste your URL and select **
 | Feature | What you can do |
 | :--- | :--- |
 | **Compress** | Turn a full HTTP or HTTPS URL into a compact, shareable link. |
-| **Choose** | Use Automatic for the shortest available link, Fast for a quicker first result, or select URLForge or ha.mr. |
+| **Choose** | Choose URLForge, URLForge Unicode or ha.mr. The home page and shortcut share your preference. |
 | **Compare** | Switch modes to compare the final link length, characters saved and compression time on your device. |
 | **Share** | Copy the link or open it directly. |
 | **Preview** | Let the recipient inspect the full destination before opening it. |
@@ -50,38 +55,37 @@ Prefer the usual way? Open [uf.do](https://uf.do/), paste your URL and select **
 
 There is no signup and no list of saved destinations to manage.
 
-### Try a real example
+## Choose a mode
 
-Look at this address from the project's test suite:
+Take this 65-character URL from the [test suite](test/compact-fragment.test.js).
 
 ```text
 https://example.com/articles/550e8400-e29b-41d4-a716-446655440000
 ```
 
-URLForge can represent the same destination as:
+All three modes restore the same destination. Each link below starts with the same 14 characters, so every character saved comes from the payload.
+
+| Mode | How it works | Payload | Full link | Saved |
+| :--- | :--- | ---: | ---: | ---: |
+| **URLForge** (default) | Compares Forge, ha.mr and hybrid candidates and chooses the shortest eligible ASCII result. | 30 | 44 | 32.3% |
+| **URLForge Unicode** | Repacks the default payload in Base32768. | 13 | **27** | **58.5%** |
+| **ha.mr** | Uses ha.mr with URLForge’s alphabet and compact wrappers. | 43 | 57 | 12.3% |
 
 ```text
-https://uf.do#U_NxVYUTMm~:I{fYNP7m(5zZ75O[D$
+URLForge          https://uf.do#U_NxVYUTMm~:I{fYNP7m(5zZ75O[D$
+URLForge Unicode  https://uf.do#騣岑嵡琉畇諥譟䅑坚輙𠱺走宗
+ha.mr             https://uf.do#W+3ZPb@DTbe79357jQ.,NAF/HG.bvLZ0bEln/xb;gdJ
 ```
 
-| Original | Compressed data | Complete short link | Saved |
-| :---: | :---: | :---: | :---: |
-| 65 characters | 30 characters | 44 characters | **21 characters (32.3%)** |
+Use **URLForge** for everyday sharing. Choose **URLForge Unicode** when the receiving app preserves Unicode. Some apps expand the symbols into percent escapes. The [worked example](#how-urlforge-unicode-works) shows why the 27-character link can become 135 characters in a browser.
 
-Everything after the first `#` carries the information needed to rebuild the address. The destination comes from a [test fixture](test/compact-fragment.test.js). The link above is what Automatic generates in v1.1.0.
+Copy everything after the first `#`, including punctuation and any additional `#` symbols. If a chat app cuts off part of the link, try a labeled hyperlink or QR code.
 
-### Four modes, one destination
-
-- **Automatic** compares eligible Forge, ha.mr and hybrid results, including the final format markers. Choose this for the shortest link the selector can find.
-- **Fast** tries the primary dense model first. It falls back to Automatic if that model cannot produce a usable payload.
-- **URLForge** excludes standalone ha.mr candidates. Some Forge formats still use ha.mr for the origin or a directory prefix.
-- **ha.mr** uses the ha.mr codec with URLForge's 65-symbol alphabet and applicable compact wrappers. It rejects destinations it cannot restore exactly.
-
-Copy the entire link, including any additional `#` symbols and punctuation at the end. Some messaging apps shorten the clickable portion of a pasted URL. Use a labeled hyperlink or QR code if that happens.
+[Compare the three modes across 20,914 URLs](#benchmarks)
 
 ### What does Compression time measure?
 
-The timer measures how long the encoder runs on your device. When you focus the URL field, the browser starts preparing the models during idle time. If you click **Compress link** right away, the timer includes any setup the encoder still needs. Downloading the codec and generating a QR code happen outside the timer.
+The timer measures how long the encoder runs on your device, including the final Base32768 conversion in Unicode mode. When you focus the URL field, the browser starts preparing the models during idle time. If you click **Compress link** right away, the timer includes any setup the encoder still needs. Downloading the codec and generating a QR code happen outside the timer.
 
 To compare modes, keep the same URL in the field and change the mode. **Ask before opening** reuses the compressed data and keeps the original time.
 
@@ -98,7 +102,7 @@ The extra `:` changes how the link opens, not the address it contains. It is a p
 
 ### From link to QR code
 
-The QR code contains the exact compressed URL. It is generated inside your browser using [uqr](https://github.com/unjs/uqr), without uploading the link to a QR service. Save an SVG for printing or a PNG for everyday sharing. QR generation is available for links up to 2,000 characters, subject to successful encoding.
+The QR code contains the exact compressed URL. It is generated inside your browser using [uqr](https://github.com/unjs/uqr), without uploading the link to a QR service. Save an SVG for printing or a PNG for everyday sharing. QR generation is available for links up to 2,000 characters, subject to the QR code’s byte capacity. Unicode characters use several bytes each.
 
 ---
 
@@ -174,17 +178,15 @@ Compression is **not encryption**. Anyone who has a compressed link can recover 
 
 ---
 
-## Inside the codec: how to fit a URL inside a URL
+## How compression works
 
-Now for the interesting part. Suppose we need to compress this address without removing a single piece of information:
+Consider a URL with an explicit port, a zero-padded identifier and a fragment.
 
 ```text
 https://example.com:8443/products/item?id=00001234&lang=en#details
 ```
 
-A general-purpose compressor sees a string of bytes. URLForge can see something more useful: a protocol, a hostname, a number, a path, named parameters and a fragment. Each part has a different pattern. So why use the same method for all of them?
-
-That question leads to the design of the engine: several reversible representations compete, and the shortest eligible result found wins.
+The default selector compares reversible representations of the browser-serialized URL. Some work best for predictable text, others for structured fields. This diagram follows the two URLForge modes through the selector.
 
 ```mermaid
 flowchart TD
@@ -200,14 +202,13 @@ flowchart TD
     G --> H[Try compact wrappers]
     H --> I[Try whole-URL, indexed and structured query encodings]
     I --> L[Try dense models and eligible packed headers]
-    L --> J[Select final payload]
-
-    J --> K[Add uf.do prefix and optional preview marker]
+    L --> J[Select ASCII payload]
+    J -->|URLForge| K[Add uf.do prefix and optional preview marker]
+    J -->|URLForge Unicode| U[Repack in Base32768]
+    U --> K
 ```
 
-The following sections follow the information through that process, one layer at a time.
-
-### 1. First, decide what must survive
+### 1. URL serialization
 
 Before compressing anything, the engine uses the browser's WHATWG `URL` API to parse and serialize the address. For example, `https://example.com` becomes `https://example.com/`. Browser serialization can also normalize hostnames and default ports.
 
@@ -215,7 +216,7 @@ This serialized `href` is the target that new links aim to restore exactly. The 
 
 Removing a tracking parameter could make a URL shorter, but it would change the destination string. URLForge is a compressor, not a URL cleaner.
 
-### 2. A URL is full of things we have seen before
+### 2. Dictionary matches
 
 Consider `https://`. It appears in millions of addresses. Why spend seven or eight text characters describing a protocol when a single binary flag can distinguish HTTP from HTTPS?
 
@@ -236,7 +237,7 @@ Forge can also represent common hosts or domain labels by indexes, encode ports 
 
 There are typed tokens for decimal values, UUIDs, hexadecimal text, timestamps and suitable binary values. A number token can retain its digit count, so `00001234` does not turn into `1234` on the way back.
 
-### 3. Give common symbols cheaper tickets
+### 3. Shorter codes for frequent symbols
 
 A dictionary is useful, but it cannot contain every word or URL. The next trick is to give frequently used symbols shorter binary codes.
 
@@ -267,7 +268,7 @@ The ideal cost of a symbol with probability `p` is `-log₂(p)` bits:
 
 These numbers describe a theoretical limit, not a measured compression ratio. Real streams also need framing, finite-precision arithmetic and a way to end.
 
-### 4. If something appears twice, why send it twice?
+### 4. Backreferences for repeated text
 
 Consider a query with repeated names:
 
@@ -307,7 +308,7 @@ Source: [`codec.js`](src/codec.js), [`meta-codec.js`](src/meta-codec.js).
 
 </details>
 
-### 5. There is no reason to reinvent every good idea
+### 5. How URLForge uses ha.mr
 
 URLForge includes the [ha.mr codec by p2r3](https://github.com/p2r3/ha.mr). The bundled copy exposes a helper that reads the bit length of the top-level domain code. The underlying ha.mr compressor and decompressor are unchanged.
 
@@ -317,7 +318,7 @@ Some URLs fit ha.mr particularly well. Others suit Forge better. The public sele
 
 There is another opportunity: what if we use ha.mr for the part it handles well, and Forge for the rest?
 
-### 6. The head and the tail are two different problems
+### 6. Separate models for prefixes and suffixes
 
 Look at the difference between the origin and the rest of a URL:
 
@@ -371,9 +372,9 @@ Source: [`suffix-codec.js`](src/suffix-codec.js), [`suffix-model-v1.js`](src/suf
 
 </details>
 
-### 7. A UUID is not a sentence
+### 7. UUIDs and structured identifiers
 
-Remember the article URL from the beginning? Its identifier looks like random text, but the structure tells us something useful:
+Consider the identifier in an article URL such as `https://example.com/articles/550e8400-e29b-41d4-a716-446655440000`.
 
 ```text
 550e8400-e29b-41d4-a716-446655440000
@@ -403,7 +404,7 @@ The template is compressed using the fixed suffix model. The fields use separate
 
 The identifier codec uses radix-65 integers with type tags and a leading marker to preserve leading zeros. It limits fields to 64 per template and their original lengths to 512 characters. If a field does not fit an exact specialized representation, it can remain in the text.
 
-### 8. Even Unicode can share its common pieces
+### 8. Unicode in the original address
 
 The word `東京` looks short, but inside a serialized URL path it becomes:
 
@@ -419,7 +420,7 @@ The decoder restores the code points and percent escapes, including the supporte
 
 Source for both identifier strategies: [`identifier-suffix.js`](src/identifier-suffix.js).
 
-### 9. Sometimes being clever is the wrong answer
+### 9. Exact fallback for unusual URLs
 
 Consider this address from another test:
 
@@ -435,7 +436,7 @@ This is why the system has a fallback: compression should never save a character
 
 ---
 
-## The last few characters: bits are not yet a link
+## Output alphabets
 
 Everything so far is about reducing the information needed to describe a URL. But there is another problem: browsers and messaging apps share text, not raw binary streams.
 
@@ -449,6 +450,7 @@ Base64url has 64 symbols, meaning each digit can carry six bits. What if we use 
 | Expanded compact fragment | 79 | 6.30 bits |
 | Wide fragment | 87 | 6.44 bits |
 | Reverse model with an internal `#` | 88 | 6.46 bits |
+| URLForge Unicode | 32,768 | 15.00 bits |
 
 This is not the actual compression ratio. Format markers and restrictions reduce usable capacity. Even a small improvement matters when the goal is a shorter link.
 
@@ -485,18 +487,18 @@ When decoding, the marker tells the engine which bits to restore before calling 
 
 ### How the dense models pack more into a link
 
-The [dense codec](src/dense-codec.js) estimates character probabilities from up to seven nearby characters. Automatic tries predictions from both directions and keeps a shorter result when one is available. The [model loader](src/dense-model.js) reads fixed tables bundled with the app. No training or network lookup is required when you shorten a URL.
+The [dense codec](src/dense-codec.js) estimates character probabilities from up to seven nearby characters. The default selector tries predictions from both directions and keeps a shorter result when one is available. The [model loader](src/dense-model.js) reads fixed tables bundled with the app. No training or network lookup is required when you shorten a URL.
 
-Automatic also tries a less concentrated version of the reverse model. It raises the predicted frequencies to the power of 2/3 before rescaling them. That gives unexpected characters more room, which can help with unfamiliar words and mixed identifiers. The encoder checks extra places to split runs, including transitions between letters and digits. Models reading in the same direction share the search for dictionary matches.
+The selector also tries a less concentrated version of the reverse model. It raises the predicted frequencies to the power of 2/3 before rescaling them. That gives unexpected characters more room, which can help with unfamiliar words and mixed identifiers. The encoder checks extra places to split runs, including transitions between letters and digits. Models reading in the same direction share the search for dictionary matches.
 
 The wide alphabet adds parentheses, square brackets, braces, a caret and a vertical bar to the expanded alphabet. A wide frame includes at least one of the last six symbols. The decoder uses the ending to distinguish reverse, forward and packed-header frames. A [two-pair format](src/double-pair.js) offers another spelling for reverse codes.
 
 The additional reverse model uses an 88th symbol. A `#` inside the payload identifies that model. Only the first `#` separates the site address from the fragment. Preserve the entire fragment when copying or parsing the link.
 
-For an eligible ha.mr payload, Automatic can omit three predictable bits indicating version zero, no explicit port and no index suffix. The [packed-header decoder](src/compact-fragment.js) restores them before passing the reconstructed payload to ha.mr.
+For an eligible ha.mr payload, the selector can omit three predictable bits indicating version zero, no explicit port and no index suffix. The [packed-header decoder](src/compact-fragment.js) restores them before passing the reconstructed payload to ha.mr.
 Source: [`output-encoding.js`](src/output-encoding.js), [`compact-fragment.js`](src/compact-fragment.js).
 
-## The race for the shortest result
+## Candidate selection
 
 A more advanced algorithm is not automatically a better algorithm for every URL. A statistical model may save bits on a long path but add overhead to a tiny one. A typed identifier can beat text compression on a UUID, while ha.mr might do better on a familiar domain.
 
@@ -520,7 +522,7 @@ The public selector in [`url-codec.js`](src/url-codec.js) compares applicable ra
 | `expandedCompactFragment` | 79-symbol wrapper. |
 | `headerCompactFragment` | Specialized ha.mr HTTPS header wrapper. |
 | `dense` | Bidirectional context models with wide or two-pair framing. |
-| `packedHeader` | Automatic-only wrapper for eligible ha.mr data with three implied bits. |
+| `packedHeader` | Selector-only wrapper for eligible ha.mr data with three implied bits. |
 | `urlStream` | Whole-URL arithmetic stream with dictionary entries, back-references, and packed identifiers. |
 | `plannedStream` | For URLs up to 512 characters, dynamic programming compares token boundaries and reuses the existing stream format when it saves characters. |
 | `fixedUrl` | Fixed statistical model over the hostname and the rest of the serialized URL. |
@@ -543,9 +545,51 @@ The reverse integer and structured query codecs try radix 76 and radix 78. A `:`
 
 The final length includes `https://uf.do#` (14 characters) and the optional `:`. Browsers restore the root slash when they serialize the address, so the address bar can show one more character than the copied link.
 
-## Now run the entire process backwards
+## How URLForge Unicode works
 
-The article URL from the first example uses the forward model. Its 30-character payload produces a 44-character link.
+The [Unicode encoder](src/web/unicode-fragment.js) takes the winning ASCII payload and rewrites it in Base32768. Each of the 32,768 symbols carries 15 bits, compared with about 6.46 bits per digit in the 88-symbol input alphabet. Both alphabets number their digits starting at one, so leading `A` characters survive without a length field. The first Unicode symbol holds the least significant digit.
+
+The prefix and optional `:` stay in ASCII. The [fragment reader](src/web/link-fragment.js) recognizes the Unicode symbols directly or as UTF-8 percent escapes, reverses the conversion, then hands the original payload to the existing decoder. This works independently of the language of the destination URL.
+
+### From 30 ASCII digits to 13 Unicode symbols
+
+The encoder treats the payload as a number written in **bijective base 88**. The first digit, `A`, has value 1. For example, `AA` has rank `1 × 88 + 1 = 89`. That makes it distinct from `A` even though both begin with the first symbol of the alphabet.
+
+```text
+rank = 0
+for each ASCII character from left to right:
+    rank = rank * 88 + index(character) + 1
+
+while rank > 0:
+    rank = rank - 1
+    emit digit(rank mod 32768)
+    rank = floor(rank / 32768)
+```
+
+The implementation uses a JavaScript `BigInt`. Since 32,768 equals 2¹⁵, masking the low 15 bits selects a digit and shifting right by 15 advances to the next one. Three contiguous code point ranges supply the alphabet without shipping a 32,768-entry lookup table.
+
+| Digit index | Unicode range | Symbols |
+| ---: | :--- | ---: |
+| 0–20,991 | U+4E00–U+9FFF | 20,992 |
+| 20,992–27,583 | U+3400–U+4DBF | 6,592 |
+| 27,584–32,767 | U+20000–U+2143F | 5,184 |
+
+For the [article URL](#choose-a-mode), the rough estimate is `30 × log₂(88) / 15 ≈ 12.92`. The encoder produces 13 symbols. Adding the 14-character prefix gives 27 code points.
+
+| Representation of the complete link | URLForge | URLForge Unicode |
+| :--- | ---: | ---: |
+| Copied text, Unicode code points | 44 | **27** |
+| JavaScript `String.length`, UTF-16 code units | 44 | 28 |
+| UTF-8 bytes | **44** | 54 |
+| Serialized `new URL(link).href`, characters | **45** | 135 |
+
+The symbol `𠱺` uses two UTF-16 code units and four UTF-8 bytes. The other twelve symbols each use three UTF-8 bytes. The browser adds a root slash and writes each of those 40 payload bytes as a three-character `%HH` escape. That gives `14 + 1 + 40 × 3 = 135` characters.
+
+The site uses the first row for **Final link** and **Savings**. The [Unicode tests](test/unicode-fragment.test.js) check the same example, the alphabet boundaries and both raw and percent-escaped fragments.
+
+## Decoding a link
+
+The article URL from section 7 uses the forward model. Its 30-character payload produces a 44-character link.
 
 ```text
 Original:    https://example.com/articles/550e8400-e29b-41d4-a716-446655440000
@@ -558,7 +602,10 @@ The wide markers and final dollar sign identify the forward model. The decoder r
 ```mermaid
 flowchart TD
     A[Read fragment] --> B[Remove optional confirmation marker]
-    B --> C{Whole-URL or structured query frame?}
+    B --> U{Unicode payload?}
+    U -->|Yes| V[Decode UTF-8 escapes and unpack Base32768]
+    U -->|No| C{Whole-URL or structured query frame?}
+    V --> C
     C -->|Yes| D[Decode the frame and restore its URL components]
     C -->|No| E{Compact wrapper?}
     E -->|Yes| F[Restore underlying frame]
@@ -573,7 +620,6 @@ flowchart TD
 ```
 
 For the article example, the forward decoder recovers the complete serialized destination, including the UUID.
-
 
 <details>
 <summary><strong>How the decoder knows which format to use</strong></summary>
@@ -606,11 +652,35 @@ Source: [`url-codec.js`](src/url-codec.js), [`meta-codec.js`](src/meta-codec.js)
 
 </details>
 
-## How do we know nothing was lost?
+## Benchmarks
+
+### All three modes on the same URLs
+
+The table reports mean copied link lengths in Unicode code points. Each measurement includes the 14-character prefix with confirmation off. We compared the three modes in the v1.2.0 picker on the same destinations.
+
+| Sample | URLs | URLForge | URLForge Unicode | ha.mr |
+| :--- | ---: | ---: | ---: | ---: |
+| All three modes supported | 20,914 | 35.91 | **23.74** | 61.41 |
+| Domains absent from model training | 4,144 | 33.50 | **22.71** | 46.60 |
+
+We tested 21,135 public URLs from Hacker News and the Ada URL dataset. The built-in ha.mr mode could not restore 221 destinations exactly, so we excluded them from every column. The second row is a subset whose registered domains were absent from dense model training.
+
+### URLForge Unicode compared with the default
+
+Both URLForge modes restored all 21,135 destinations. We counted Unicode code points in the complete copied link, including the 14-character prefix, with confirmation off. We checked the decoded result against the address serialized by the browser.
+
+| Sample | URLs | URLForge | URLForge Unicode | Reduction |
+| :--- | ---: | ---: | ---: | ---: |
+| All tested URLs | 21,135 | 36.18 | 23.85 | **34.08%** |
+| Domains absent from model training | 4,165 | 33.56 | 22.74 | **32.24%** |
+
+The second row covers 3,855 distinct registered domains. When serialized by the browser with a root slash and percent escapes, the Unicode links averaged 107.88 characters. We verified Unicode redirects both with and without confirmation.
 
 ### Reproduce the repository benchmark
 
-The [suffix benchmark](src/suffix-benchmark.js) compares each original URL with the complete link generated by URLForge in Automatic mode, including `https://uf.do#`.
+The repository includes a separate set of 538 URLs. Run this command after [installing the dependencies](#run-locally).
+
+The [suffix benchmark](src/suffix-benchmark.js) compares each original URL with the complete link generated by the default URLForge mode, including `https://uf.do#`.
 
 ```sh
 npm run benchmark:suffix -- --base 'https://uf.do#'
@@ -626,9 +696,11 @@ npm run benchmark:suffix -- --base 'https://uf.do#'
 
 The table counts the link as copied. Browser serialization adds the root slash, bringing the overall mean to 75.81 characters. Compared with the original destinations, 486 links became shorter, 8 stayed the same length and 44 became longer. All 538 restored the original browser-serialized URL.
 
-Compared with [v1.0.1](https://github.com/luizbizzio/urlforge/releases/tag/v1.0.1) on the same 538 URLs, Automatic shortened 484 links and matched the other 54. The total fell from 44,729 to 40,250 characters, a **10.01% reduction**.
+In v1.1.0, the default selector was called Automatic. Compared with [v1.0.1](https://github.com/luizbizzio/urlforge/releases/tag/v1.0.1) on the same 538 URLs, Automatic shortened 484 links and matched the other 54. The total fell from 44,729 to 40,250 characters, a **10.01% reduction**.
 
 ### Automatic compared with standalone ha.mr
+
+This v1.1.0 comparison applies to the ASCII selector used by the default URLForge mode today.
 
 In a separate evaluation of 13,052 public URLs from Hacker News and the Ada URL dataset, Automatic restored every destination. The mean copied link length was 36.07 characters. The comparison below includes only the 12,443 URLs that also round-tripped exactly with standalone ha.mr using its original 84-symbol ASCII alphabet. Both prefixes were 14 characters long and confirmation was off.
 
@@ -640,13 +712,19 @@ In a separate evaluation of 13,052 public URLs from Hacker News and the Ada URL 
 
 Automatic averaged 34.78 characters on this subset, compared with 56.80 for standalone ha.mr. Automatic can reuse ha.mr output, so these results measure the combined selector. The sample informed the packed-header design. In an earlier check of 2,000 synthetic domains before the new reverse model was added, standalone ha.mr produced five shorter links. The public sample and synthetic domains are outside the repository benchmark above.
 
+## Run locally
+
+Use Node.js 20.19 or newer.
+
+```sh
+npm ci
+npm run dev
+```
+
+Run `npm test` to check the code and `npm run build` to generate the static site in `dist/`. For a custom short domain, set `PUBLIC_SHORT_URL_BASE` in `.env` before building. See [the example configuration](.env.example).
+
 ## Credits and license
 
-URLForge includes the [ha.mr codec](https://github.com/p2r3/ha.mr) by p2r3 under its original [MIT license](vendor/ha.mr/LICENSE). QR generation uses [uqr](https://github.com/unjs/uqr).
+[Contributing](CONTRIBUTING.md) · [Report an issue](https://github.com/luizbizzio/urlforge/issues) · [Security](SECURITY.md) · [Apache 2.0 license](LICENSE)
 
-The repository's [LICENSE](LICENSE) contains the Apache License 2.0. Third-party components retain their own licenses.
-
-<div align="center">
-  <p><strong>Next time you have a long link, try giving it a little less space.</strong></p>
-  <a href="https://uf.do/">uf.do</a>
-</div>
+URLForge includes [ha.mr](https://github.com/p2r3/ha.mr) by p2r3 under its [MIT license](vendor/ha.mr/LICENSE). QR generation uses [uqr](https://github.com/unjs/uqr).

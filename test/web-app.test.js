@@ -151,7 +151,7 @@ test("planned streams use the existing decoder and count the copied confirmation
 test("compression timing is optional, local to the result and preserved on confirmation", () => {
   const url = "https://example.com/articles/test";
   const base = "https://uf.do#";
-  for (const mode of ["auto", "fast", "forge", "hamr"]) {
+  for (const mode of ["auto", "unicode", "fast", "forge", "hamr"]) {
     const plain = createCompressionResult(url, base, mode);
     const timed = createCompressionResult(url, base, mode, { measureTime: true });
     assert.ok(Number.isFinite(timed.compressionMs) && timed.compressionMs >= 0);
@@ -174,7 +174,7 @@ test("confirmation can reuse a compressed payload and update every length field"
 test("optional confirmation wraps each codec payload without changing the destination", () => {
   const base = "https://uf.do/#";
   const destination = "https://example.com/articles/how-we-built-a-language-model?x=1#original%20fragment";
-  for (const mode of ["forge", "hamr", "auto"]) {
+  for (const mode of ["forge", "hamr", "auto", "unicode"]) {
     const direct = createCompressionResult(destination, base, mode);
     const confirmed = createCompressionResult(destination, base, mode, { askBeforeOpening: true });
     assert.equal(direct.shortUrl, `${base}${direct.payload}`, mode);

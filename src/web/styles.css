@@ -170,6 +170,7 @@ textarea {
 textarea::placeholder { color: #a89585; }
 #url-input { min-height: 96px; max-height: 320px; }
 #short-url { min-height: 65px; background: var(--tint); }
+#unicode-note { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
 .field-tools, .button-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .field-tools { justify-content: space-between; margin-top: 14px; }
 .codec-tools, .codec-control { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
@@ -186,7 +187,13 @@ textarea::placeholder { color: #a89585; }
   cursor: pointer;
 }
 .confirmation-option input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
-.shortcut-options { padding: 0 var(--workspace-padding) 14px; }
+.shortcut-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 20px;
+  padding: 0 var(--workspace-padding) 14px;
+}
 .shortcut-options .confirmation-option { margin: 0; }
 .text-button {
   min-height: 38px;
