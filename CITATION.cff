@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "URLForge"
+type: software
+authors:
+  - given-names: Luiz
+    family-names: Bizzio
+    orcid: "https://orcid.org/0009-0007-3653-0926"
+abstract: "A privacy-focused browser-based tool for compressing, encoding, and restoring URLs without relying on external services or databases."
+repository-code: "https://github.com/luizbizzio/urlforge"
+license: Apache-2.0
+keywords:
+  - URL compression
+  - data encoding
+  - privacy
+  - client-side processing
+  - serverless
