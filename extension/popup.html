@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="color-scheme" content="dark">
+    <title>URLForge</title>
+    <link rel="stylesheet" href="../src/web/styles.css">
+    <link rel="stylesheet" href="./popup.css">
+  </head>
+  <body>
+    <header class="popup-header">
+      <a class="brand" href="https://uf.do/" target="_blank" rel="noreferrer">
+        <img class="brand-mark" src="/icons/48.png" width="28" height="28" alt="">
+        <span>URL<strong>Forge</strong></span>
+      </a>
+      <div class="mode-control" role="radiogroup" aria-labelledby="mode-label">
+        <span id="mode-label">Mode</span>
+        <div class="switch">
+          <label><input type="radio" name="mode" value="auto" checked>Standard</label>
+          <label><input type="radio" name="mode" value="unicode">Unicode</label>
+        </div>
+      </div>
+    </header>
+    <main>
+      <div class="field-heading">
+        <label class="popup-label" for="url-input">Original URL</label>
+        <button class="text-button" id="use-page-button" type="button" hidden>Use this page</button>
+      </div>
+      <input id="url-input" type="url" spellcheck="false" autocomplete="off" placeholder="https://example.com/path?parameter=value">
+      <section id="result" aria-labelledby="result-title" hidden>
+        <div class="field-heading">
+          <h1 id="result-title" class="popup-label">Short link</h1>
+          <output id="savings" for="url-input"></output>
+        </div>
+        <textarea id="short-url" rows="2" readonly spellcheck="false" aria-labelledby="result-title"></textarea>
+        <p id="unicode-note" hidden>Some apps expand Unicode links into longer percent-encoded URLs.</p>
+        <div class="button-row">
+          <button class="button primary" id="copy-button" type="button"><span id="copy-label" aria-live="polite">Copy</span></button>
+          <button class="button secondary" id="qr-button" type="button" aria-expanded="false" aria-controls="qr-panel">QR code</button>
+        </div>
+      </section>
+      <section id="qr-panel" class="popup-qr" aria-label="QR code" hidden>
+        <img id="qr-preview" width="132" height="132" alt="QR code for the short link">
+        <div class="popup-qr-actions">
+          <div class="switch" role="radiogroup" aria-label="QR code format">
+            <label><input type="radio" name="qr-format" value="png" checked>PNG</label>
+            <label><input type="radio" name="qr-format" value="svg">SVG</label>
+          </div>
+          <button class="button secondary" id="qr-copy-button" type="button"><span id="qr-copy-label" aria-live="polite">Copy QR</span></button>
+          <button class="button secondary" id="qr-save-button" type="button">Save</button>
+        </div>
+      </section>
+      <label class="confirmation-option">
+        <input id="ask-before-opening" type="checkbox">
+        Ask before opening
+      </label>
+      <label class="confirmation-option">
+        <input id="use-current-page" type="checkbox">
+        Start with the current page
+      </label>
+    </main>
+    <div id="status" class="status" role="status" aria-live="polite" hidden></div>
+    <script type="module" src="./popup.js"></script>
+  </body>
+</html>

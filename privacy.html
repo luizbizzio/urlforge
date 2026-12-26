@@ -17,9 +17,15 @@
     <div class="site-shell privacy-shell">
       <header class="site-header">
         <a class="brand" href="%BASE_URL%"><img class="brand-mark" src="/brand-forge.png" width="40" height="40" alt=""><span>URL<strong>Forge</strong></span></a>
-        <a class="github-link" href="https://github.com/luizbizzio/urlforge" aria-label="View URLForge on GitHub" title="GitHub">
-          <img src="/github.svg" width="22" height="22" alt="">
-        </a>
+        <nav class="header-links" aria-label="URLForge elsewhere">
+          <!-- Replace EXTENSION_ID and remove hidden once the extension is published. -->
+          <a class="header-link" href="https://chromewebstore.google.com/detail/EXTENSION_ID" aria-label="Get the URLForge Chrome extension" title="Chrome extension" hidden>
+            <img src="/extension.svg" width="22" height="22" alt="">
+          </a>
+          <a class="header-link" href="https://github.com/luizbizzio/urlforge" aria-label="View URLForge on GitHub" title="GitHub">
+            <img src="/github.svg" width="22" height="22" alt="">
+          </a>
+        </nav>
       </header>
       <main class="privacy-card">
         <h1>Privacy</h1>
@@ -27,6 +33,13 @@
         <section><h2>Links and QR codes</h2><p>The compressor form creates short links and QR codes in your browser. The destination is encoded in the part of the short link after the <code>#</code> and decoded by the browser when someone opens it.</p></section>
         <section><h2>Address bar shortcut</h2><p>When you put <code>uf.do/</code> before a URL, the destination up to its fragment is part of the request to our hosting provider. Paste sensitive links into the compressor form to keep them in your browser.</p></section>
         <section><h2>Browser preferences</h2><p>URLForge saves your last compression mode and <strong>Ask before opening</strong> setting in local storage when available. The home page and address bar shortcut share these preferences. The shortcut keeps the current input in the tab's session history so you can reload the result.</p></section>
+        <section>
+          <h2>Browser extension</h2>
+          <p>The URLForge extension for Chrome and Firefox, published by Luiz Bizzio, compresses addresses and creates QR codes on your device. It reads the address of the current tab when you open it or press its keyboard shortcut, and the address of the page or link you choose from its context menu. It does not read page contents or your browsing history.</p>
+          <p>These addresses are used only to create the short link. They are not saved, sent to us or shared with anyone. The extension writes to the clipboard when you ask it to copy, and never reads it. Your browser stores your mode, <strong>Ask before opening</strong> and <strong>Start with the current page</strong> settings on your device until you remove the extension. There are no analytics, ads or accounts.</p>
+          <p>The extension's use of information complies with the <a href="https://developer.chrome.com/docs/webstore/program-policies/">Chrome Web Store User Data Policy</a>, including the Limited Use requirements.</p>
+        </section>
+        <section><h2>Contact</h2><p>Questions about privacy? <a href="https://github.com/luizbizzio/urlforge/issues">Open an issue on GitHub</a>.</p></section>
         <a class="button secondary" href="%BASE_URL%">Back</a>
       </main>
     </div>

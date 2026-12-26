@@ -2,7 +2,7 @@ import { isExactPayload, MetaCodecError, tryDecompress as tryLegacy } from "../m
 import { isCompactFragment } from "../output-encoding.js";
 import { INPUT_URL_MAX_BYTES, QR_MAX_LINK_CHARACTERS, resolvePublicConfig } from "./config.js";
 import { readLinkFragment } from "./link-fragment.js";
-import { message } from "./messages.js";
+import { errorMessageKey, message } from "./messages.js";
 import { createQrArtifacts, QrCodeError, renderQrPngBlob } from "./qr.js";
 import { readShortcutDestination } from "./shortcut.js";
 
@@ -14,10 +14,12 @@ const basePath = import.meta.env.BASE_URL;
 const shortcutPath = `${basePath}compress`;
 const incomingDestination = readShortcutDestination(window.location, basePath);
 const isShortcutPage = incomingDestination !== null || window.location.pathname.replace(/\/$/, "").toLowerCase() === shortcutPath.toLowerCase();
+const modeOptions = [...document.querySelectorAll("[name=mode]")];
+const selectedMode = () => modeOptions.find(option => option.checked).value;
 const confirmationOption = elements["ask-before-opening"];
 const confirmationPreferenceKey = "urlforge-ask-before-opening";
 const modePreferenceKey = "urlforge-mode";
-let currentResult = null, currentQr = null, qrPreviewUrl = null;
+let currentResult = null, currentComparison = null, currentQr = null, qrPreviewUrl = null;
 let compressionRequest = 0;
 let hasSubmitted = false;
 let isCompressing = false;
@@ -34,21 +36,9 @@ function savePreference(key, value) {
 
 // Restore only modes offered by this version, before the shortcut auto-submits.
 const savedMode = readPreference(modePreferenceKey);
-if (Array.from(elements.codec.options).some(option => option.value === savedMode)) {
-  elements.codec.value = savedMode;
-}
+const savedOption = modeOptions.find(option => option.value === savedMode);
+if (savedOption) savedOption.checked = true;
 confirmationOption.checked = readPreference(confirmationPreferenceKey) === "true";
-
-const errorMessageKey = error => {
-  const code = error?.code;
-  if (code === "INVALID_URL") return "errorInvalidUrl";
-  if (code === "INVALID_SCHEME") return "errorScheme";
-  if (code === "CREDENTIALS" || code === "UNSUPPORTED_URL") return "errorCredentials";
-  if (code === "HAMR_UNSUPPORTED") return "errorHamrUnsupported";
-  if (code === "INPUT_LIMIT" || code === "INPUT_URL_TOO_LARGE") return "errorInputLimit";
-  if (["PAYLOAD_TOO_LARGE", "ENCODED_PAYLOAD_TOO_LARGE", "URL_TOO_LARGE", "DECODE_BUDGET_EXCEEDED"].includes(code)) return "errorPayloadLimit";
-  return "errorGeneric";
-};
 
 function setStatus(key, type = "success") {
   const text = message(key);
@@ -66,13 +56,14 @@ function renderCounter() {
   elements["byte-counter"].classList.toggle("over-limit", used > INPUT_URL_MAX_BYTES);
 }
 
+const formatTime = ms => ms < 0.1 ? "<0.1 ms" : `${ms.toFixed(1)} ms`;
+
 function renderResult() {
   if (!currentResult) return;
   elements["short-url"].value = currentResult.shortUrl;
   elements["unicode-note"].hidden = currentResult.mode !== "unicode";
   elements["final-chars"].textContent = message("charsUnit", { count: currentResult.finalShortUrlCharacters });
-  const ms = currentResult.compressionMs;
-  elements["compression-time"].textContent = ms < 0.1 ? "<0.1 ms" : `${ms.toFixed(1)} ms`;
+  elements["compression-time"].textContent = formatTime(currentResult.compressionMs);
   const savingKey = currentResult.savedCharacters >= 0 ? "savingsValue" : "noSavingsValue";
   elements["saved-chars"].textContent = message(savingKey, { count: Math.abs(currentResult.savedCharacters), percent: Math.abs(currentResult.savingsPercent).toFixed(1) });
   const qrTooLong = currentResult.finalShortUrlCharacters > QR_MAX_LINK_CHARACTERS;
@@ -82,8 +73,46 @@ function renderResult() {
   elements.result.hidden = false;
 }
 
+// The panel stays open while the URL or mode changes, until it is closed.
+async function renderComparison() {
+  const isOpen = elements["compare-button"].getAttribute("aria-expanded") === "true";
+  const result = currentResult;
+  if (!isOpen || !result) {
+    elements.compare.hidden = true;
+    return;
+  }
+  const { compareModes, withLinkConfirmation } = await import("./url-service.js");
+  if (currentResult !== result) return;
+  const { normalizedUrl, originalCharacters } = result;
+  // Changing an option keeps the times already measured for this URL.
+  if (currentComparison?.url !== normalizedUrl) {
+    currentComparison = { url: normalizedUrl, links: compareModes(normalizedUrl, config.shortUrlBase) };
+  }
+  const rows = [...elements.compare.querySelectorAll("[data-compare]")].map(row => {
+    const mode = row.dataset.compare;
+    const link = currentComparison.links[mode];
+    if (mode === "original") return { row, mode, count: originalCharacters, address: normalizedUrl };
+    if (!link) return { row, mode, count: 0, address: "" };
+    const { shortUrl, finalShortUrlCharacters: count, savingsPercent } = withLinkConfirmation(link, config.shortUrlBase, confirmationOption.checked);
+    return { row, mode, count, address: shortUrl, savingsPercent, time: formatTime(link.compressionMs) };
+  });
+  const longest = Math.max(...rows.map(({ count }) => count));
+  for (const { row, mode, count, address, savingsPercent, time = "" } of rows) {
+    const [, summary, bar, code, timing] = row.children;
+    if (!count) summary.textContent = message("hamrUnsupported");
+    else if (mode === "original") summary.textContent = message("charsUnit", { count });
+    else summary.textContent = message("compareValue", { count, change: `${savingsPercent > 0 ? "−" : "+"}${Math.abs(savingsPercent).toFixed(1)}` });
+    bar.style.width = `${count / longest * 100}%`;
+    code.textContent = address;
+    timing.textContent = time;
+    row.classList.toggle("selected", mode === result.mode);
+  }
+  elements.compare.hidden = false;
+}
+
 function resetResult() {
   currentResult = null;
+  elements.compare.hidden = true;
   elements.result.hidden = true;
 }
 
@@ -109,6 +138,8 @@ async function handleRedirect() {
   delete root.dataset.entryReady;
   if (!hasPayload) {
     delete root.dataset.entry;
+    // With data saving on, wait until the URL field is used.
+    if (!navigator.connection?.saveData) prepareCompression();
     return;
   }
   root.dataset.entry = "redirect";
@@ -148,27 +179,37 @@ function showRedirectCard() {
   root.dataset.entryReady = "";
 }
 
-// Wait for editing intent so visits that only open a link stay lazy.
+// Load the models and run the encoder on sample URLs in short idle slices, so
+// the first compression is already fast. Visits that only open a link skip this.
+const WARM_UP_URLS = [
+  "https://example.com/",
+  "https://www.example.com/articles/2026/how-it-works?id=12345&utm_source=news#top",
+  "https://github.com/example/project/issues/42"
+];
 const whenIdle = window.requestIdleCallback
   ? callback => window.requestIdleCallback(callback, { timeout: 300 })
   : callback => setTimeout(callback, 16);
 let preparing = false;
 let prepared = false;
 function prepareCompression() {
-  if (preparing || prepared || isCompressing || elements.codec.value === "hamr") return;
+  if (preparing || prepared || isCompressing) return;
   preparing = true;
-  import("./url-service.js").then(async ({ prepareCompressionStep }) => {
+  import("./url-service.js").then(async ({ prepareCompressionStep, createCompressionResult }) => {
+    const samples = [...WARM_UP_URLS];
+    let modelsReady = false;
     while (true) {
       const deadline = await new Promise(whenIdle);
-      const current = elements.codec.value;
-      if (isCompressing || elements["app-view"].hidden || current === "hamr") return;
+      if (isCompressing || elements["app-view"].hidden) return;
+      if (modelsReady) {
+        // Unicode runs the same encoder as the default mode, then its own step.
+        createCompressionResult(samples.shift(), config.shortUrlBase, "unicode");
+        if (samples.length) continue;
+        prepared = true;
+        return;
+      }
       const stop = performance.now() + 5;
-      do {
-        if (prepareCompressionStep("auto")) {
-          prepared = true;
-          return;
-        }
-      } while (performance.now() < stop && (!deadline || deadline.timeRemaining() > 1));
+      do modelsReady = prepareCompressionStep("auto");
+      while (!modelsReady && performance.now() < stop && (!deadline || deadline.timeRemaining() > 1));
     }
   }).catch(() => {
     // The normal submit path handles module loading errors.
@@ -187,10 +228,9 @@ function recompressWithOptions() {
   if (hasSubmitted && elements["url-input"].value.trim()) elements["compress-form"].requestSubmit();
 }
 
-elements.codec.addEventListener("change", () => {
-  savePreference(modePreferenceKey, elements.codec.value);
+for (const option of modeOptions) option.addEventListener("change", () => {
+  savePreference(modePreferenceKey, option.value);
   recompressWithOptions();
-  prepareCompression();
 });
 confirmationOption.addEventListener("change", () => {
   savePreference(confirmationPreferenceKey, String(confirmationOption.checked));
@@ -212,7 +252,7 @@ elements["compress-form"].addEventListener("submit", async event => {
   isCompressing = true;
   const request = ++compressionRequest;
   const input = elements["url-input"].value;
-  const mode = elements.codec.value;
+  const mode = selectedMode();
   const askBeforeOpening = confirmationOption.checked;
   try {
     const { createCompressionResult, withLinkConfirmation } = await import("./url-service.js");
@@ -226,6 +266,7 @@ elements["compress-form"].addEventListener("submit", async event => {
     renderResult();
     if (isShortcutPage && elements["compress-form"].hidden) elements["edit-shortcut-button"].hidden = false;
     setStatus("compressionSuccess");
+    renderComparison();
   } catch (error) {
     if (request !== compressionRequest || input !== elements["url-input"].value) return;
     resetResult();
@@ -289,6 +330,14 @@ elements["qr-button"].addEventListener("click", () => {
   } catch (error) { setStatus(error instanceof QrCodeError && error.code === "QR_TOO_LONG" ? "qrTooLong" : "qrFailure", "error"); }
 });
 
+elements["compare-button"].addEventListener("click", async () => {
+  if (isCompressing || !currentResult) return;
+  const open = elements["compare-button"].getAttribute("aria-expanded") !== "true";
+  elements["compare-button"].setAttribute("aria-expanded", String(open));
+  await renderComparison();
+  if (open) elements.compare.scrollIntoView({ behavior: "smooth", block: "nearest" });
+});
+
 elements["download-svg"].addEventListener("click", () => downloadBlob(new Blob([currentQr.svg], { type: "image/svg+xml" }), "url-forge-qr.svg"));
 elements["download-png"].addEventListener("click", async () => {
   try { downloadBlob(await renderQrPngBlob(currentQr.model, Number(elements["qr-size"].value)), "url-forge-qr.png"); }
@@ -298,7 +347,7 @@ elements["download-png"].addEventListener("click", async () => {
 if (isShortcutPage) {
   root.dataset.entry = "shortcut";
   document.title = "Compress a link · URLForge";
-  elements["shortcut-options"].append(elements["codec-option"], elements["confirmation-option"]);
+  elements["shortcut-options"].append(elements["mode-option"], elements["confirmation-option"]);
   elements["shortcut-options"].hidden = false;
   if (incomingDestination !== null) window.history.replaceState({ urlForgeShortcut: incomingDestination }, "", shortcutPath);
   const destination = window.history.state?.urlForgeShortcut;
