@@ -15,9 +15,9 @@
 
 **Using URLForge** · [Quick start](#the-shortest-way-to-shorten-a-link) · [Choose a mode](#choose-a-mode) · [Privacy](#what-about-privacy) · [Run locally](#run-locally)
 
-**Inside the codec** · [Architecture](#how-compression-works) · [Output alphabets](#output-alphabets) · [Candidate selection](#candidate-selection) · [Base32768](#how-urlforge-unicode-works) · [Decoding](#decoding-a-link)
+**Inside the codec** · [Architecture](#how-compression-works) · [Output alphabets](#output-alphabets) · [Candidate selection](#candidate-selection) · [Base32768](#how-unicode-mode-works) · [Decoding](#decoding-a-link)
 
-**Benchmarks** · [Three modes](#benchmarks) · [Unseen domains](#urlforge-unicode-compared-with-the-default) · [Reproduce the benchmark](#reproduce-the-repository-benchmark) · [Standalone ha.mr](#automatic-compared-with-standalone-hamr)
+**Benchmarks** · [Modes and ha.mr](#benchmarks) · [Unseen domains](#unicode-compared-with-standard) · [Reproduce the benchmark](#reproduce-the-repository-benchmark) · [Standalone ha.mr](#automatic-compared-with-standalone-hamr)
 
 ## The shortest way to shorten a link
 
@@ -47,8 +47,8 @@ Prefer the usual way? Open [uf.do](https://uf.do/), paste your URL and select **
 | Feature | What you can do |
 | :--- | :--- |
 | **Compress** | Turn a full HTTP or HTTPS URL into a compact, shareable link. |
-| **Choose** | Choose URLForge, URLForge Unicode or ha.mr. The home page and shortcut share your preference. |
-| **Compare** | Switch modes to compare the final link length, characters saved and compression time on your device. |
+| **Choose** | Choose Standard or Unicode. The home page and shortcut share your preference. |
+| **Compare** | Select **Compare** to see the link, length and compression time of both modes and ha.mr for the same URL. |
 | **Share** | Copy the link or open it directly. |
 | **Preview** | Let the recipient inspect the full destination before opening it. |
 | **Create QR codes** | Download an SVG or a 512 or 1024 px PNG, generated locally. |
@@ -63,31 +63,31 @@ Take this 65-character URL from the [test suite](test/compact-fragment.test.js).
 https://example.com/articles/550e8400-e29b-41d4-a716-446655440000
 ```
 
-All three modes restore the same destination. Each link below starts with the same 14 characters, so every character saved comes from the payload.
+Both modes restore the same destination. The table includes ha.mr for comparison, as the **Compare** button does after you compress a link. Each link below starts with the same 14 characters, so every character saved comes from the payload.
 
 | Mode | How it works | Payload | Full link | Saved |
 | :--- | :--- | ---: | ---: | ---: |
-| **URLForge** (default) | Compares Forge, ha.mr and hybrid candidates and chooses the shortest eligible ASCII result. | 30 | 44 | 32.3% |
-| **URLForge Unicode** | Repacks the default payload in Base32768. | 13 | **27** | **58.5%** |
-| **ha.mr** | Uses ha.mr with URLForge’s alphabet and compact wrappers. | 43 | 57 | 12.3% |
+| **Standard** (default) | Compares Forge, ha.mr and hybrid candidates and chooses the shortest eligible ASCII result. | 30 | 44 | 32.3% |
+| **Unicode** | Repacks the Standard payload in Base32768. | 13 | **27** | **58.5%** |
+| ha.mr, for comparison | Uses ha.mr with URLForge’s alphabet and compact wrappers. | 43 | 57 | 12.3% |
 
 ```text
-URLForge          https://uf.do#U_NxVYUTMm~:I{fYNP7m(5zZ75O[D$
-URLForge Unicode  https://uf.do#騣岑嵡琉畇諥譟䅑坚輙𠱺走宗
-ha.mr             https://uf.do#W+3ZPb@DTbe79357jQ.,NAF/HG.bvLZ0bEln/xb;gdJ
+URLForge Standard  https://uf.do#U_NxVYUTMm~:I{fYNP7m(5zZ75O[D$
+URLForge Unicode   https://uf.do#騣岑嵡琉畇諥譟䅑坚輙𠱺走宗
+ha.mr              https://uf.do#W+3ZPb@DTbe79357jQ.,NAF/HG.bvLZ0bEln/xb;gdJ
 ```
 
-Use **URLForge** for everyday sharing. Choose **URLForge Unicode** when the receiving app preserves Unicode. Some apps expand the symbols into percent escapes. The [worked example](#how-urlforge-unicode-works) shows why the 27-character link can become 135 characters in a browser.
+Use **Standard** for everyday sharing. Choose **Unicode** when the receiving app preserves Unicode. Some apps expand the symbols into percent escapes. The [worked example](#how-unicode-mode-works) shows why the 27-character link can become 135 characters in a browser.
 
 Copy everything after the first `#`, including punctuation and any additional `#` symbols. If a chat app cuts off part of the link, try a labeled hyperlink or QR code.
 
-[Compare the three modes across 20,914 URLs](#benchmarks)
+[Compare both modes and ha.mr across 20,914 URLs](#benchmarks)
 
 ### What does Compression time measure?
 
-The timer measures how long the encoder runs on your device, including the final Base32768 conversion in Unicode mode. When you focus the URL field, the browser starts preparing the models during idle time. If you click **Compress link** right away, the timer includes any setup the encoder still needs. Downloading the codec and generating a QR code happen outside the timer.
+The timer measures how long the encoder runs on your device, including the final Base32768 conversion in Unicode mode. When you open the home page, the browser prepares the models and warms up the encoder with sample URLs during idle time. With data saving on, this waits until you focus the URL field. If you click **Compress link** right away, the timer includes any setup the encoder still needs. Downloading the codec and generating a QR code happen outside the timer.
 
-To compare modes, keep the same URL in the field and change the mode. **Ask before opening** reuses the compressed data and keeps the original time.
+A single run can vary by a few milliseconds. **Compare** runs the codecs up to five times and shows the median, so its times can differ from the first one. Unicode shows the Standard time plus the Base32768 conversion. **Ask before opening** reuses the compressed data and keeps the original time.
 
 ### Let people see where they are going
 
@@ -186,7 +186,7 @@ Consider a URL with an explicit port, a zero-padded identifier and a fragment.
 https://example.com:8443/products/item?id=00001234&lang=en#details
 ```
 
-The default selector compares reversible representations of the browser-serialized URL. Some work best for predictable text, others for structured fields. This diagram follows the two URLForge modes through the selector.
+The default selector compares reversible representations of the browser-serialized URL. Some work best for predictable text, others for structured fields. This diagram follows both modes through the selector.
 
 ```mermaid
 flowchart TD
@@ -203,8 +203,8 @@ flowchart TD
     H --> I[Try whole-URL, indexed and structured query encodings]
     I --> L[Try dense models and eligible packed headers]
     L --> J[Select ASCII payload]
-    J -->|URLForge| K[Add uf.do prefix and optional preview marker]
-    J -->|URLForge Unicode| U[Repack in Base32768]
+    J -->|Standard| K[Add uf.do prefix and optional preview marker]
+    J -->|Unicode| U[Repack in Base32768]
     U --> K
 ```
 
@@ -314,7 +314,7 @@ URLForge includes the [ha.mr codec by p2r3](https://github.com/p2r3/ha.mr). The 
 
 ha.mr recognizes protocol flags, `www.`, index-page suffixes and numeric ports. It uses Huffman-coded dictionaries for common domains and domain endings, then selects suitable character sets or Huffman coding for the remaining segments. URLForge uses its shared 65-character alphabet when calling this codec.
 
-Some URLs fit ha.mr particularly well. Others suit Forge better. The public selector accepts eligible ha.mr outputs only when they restore the intended serialized destination exactly. Manual ha.mr mode rejects unsupported exact inputs instead of silently changing them.
+Some URLs fit ha.mr particularly well. Others suit Forge better. The public selector accepts eligible ha.mr outputs only when they restore the intended serialized destination exactly. The **Compare** panel marks URLs that ha.mr cannot preserve exactly instead of silently changing them.
 
 There is another opportunity: what if we use ha.mr for the part it handles well, and Forge for the rest?
 
@@ -450,7 +450,7 @@ Base64url has 64 symbols, meaning each digit can carry six bits. What if we use 
 | Expanded compact fragment | 79 | 6.30 bits |
 | Wide fragment | 87 | 6.44 bits |
 | Reverse model with an internal `#` | 88 | 6.46 bits |
-| URLForge Unicode | 32,768 | 15.00 bits |
+| Unicode mode | 32,768 | 15.00 bits |
 
 This is not the actual compression ratio. Format markers and restrictions reduce usable capacity. Even a small improvement matters when the goal is a shorter link.
 
@@ -545,7 +545,7 @@ The reverse integer and structured query codecs try radix 76 and radix 78. A `:`
 
 The final length includes `https://uf.do#` (14 characters) and the optional `:`. Browsers restore the root slash when they serialize the address, so the address bar can show one more character than the copied link.
 
-## How URLForge Unicode works
+## How Unicode mode works
 
 The [Unicode encoder](src/web/unicode-fragment.js) takes the winning ASCII payload and rewrites it in Base32768. Each of the 32,768 symbols carries 15 bits, compared with about 6.46 bits per digit in the 88-symbol input alphabet. Both alphabets number their digits starting at one, so leading `A` characters survive without a length field. The first Unicode symbol holds the least significant digit.
 
@@ -576,7 +576,7 @@ The implementation uses a JavaScript `BigInt`. Since 32,768 equals 2¹⁵, maski
 
 For the [article URL](#choose-a-mode), the rough estimate is `30 × log₂(88) / 15 ≈ 12.92`. The encoder produces 13 symbols. Adding the 14-character prefix gives 27 code points.
 
-| Representation of the complete link | URLForge | URLForge Unicode |
+| Representation of the complete link | Standard | Unicode |
 | :--- | ---: | ---: |
 | Copied text, Unicode code points | 44 | **27** |
 | JavaScript `String.length`, UTF-16 code units | 44 | 28 |
@@ -654,22 +654,22 @@ Source: [`url-codec.js`](src/url-codec.js), [`meta-codec.js`](src/meta-codec.js)
 
 ## Benchmarks
 
-### All three modes on the same URLs
+### Both modes and ha.mr on the same URLs
 
-The table reports mean copied link lengths in Unicode code points. Each measurement includes the 14-character prefix with confirmation off. We compared the three modes in the v1.2.0 picker on the same destinations.
+The table reports mean copied link lengths in Unicode code points. Each measurement includes the 14-character prefix with confirmation off. We compared all three on the same destinations in v1.2.0, where Standard was called URLForge, Unicode was called URLForge Unicode and ha.mr was a selectable mode.
 
-| Sample | URLs | URLForge | URLForge Unicode | ha.mr |
+| Sample | URLs | URLForge Standard | URLForge Unicode | ha.mr |
 | :--- | ---: | ---: | ---: | ---: |
-| All three modes supported | 20,914 | 35.91 | **23.74** | 61.41 |
+| Supported by all three | 20,914 | 35.91 | **23.74** | 61.41 |
 | Domains absent from model training | 4,144 | 33.50 | **22.71** | 46.60 |
 
-We tested 21,135 public URLs from Hacker News and the Ada URL dataset. The built-in ha.mr mode could not restore 221 destinations exactly, so we excluded them from every column. The second row is a subset whose registered domains were absent from dense model training.
+We tested 21,135 public URLs from Hacker News and the Ada URL dataset. The built-in ha.mr codec could not restore 221 destinations exactly, so we excluded them from every column. The second row is a subset whose registered domains were absent from dense model training.
 
-### URLForge Unicode compared with the default
+### Unicode compared with Standard
 
-Both URLForge modes restored all 21,135 destinations. We counted Unicode code points in the complete copied link, including the 14-character prefix, with confirmation off. We checked the decoded result against the address serialized by the browser.
+Both modes restored all 21,135 destinations. We counted Unicode code points in the complete copied link, including the 14-character prefix, with confirmation off. We checked the decoded result against the address serialized by the browser.
 
-| Sample | URLs | URLForge | URLForge Unicode | Reduction |
+| Sample | URLs | Standard | Unicode | Reduction |
 | :--- | ---: | ---: | ---: | ---: |
 | All tested URLs | 21,135 | 36.18 | 23.85 | **34.08%** |
 | Domains absent from model training | 4,165 | 33.56 | 22.74 | **32.24%** |
@@ -680,7 +680,7 @@ The second row covers 3,855 distinct registered domains. When serialized by the 
 
 The repository includes a separate set of 538 URLs. Run this command after [installing the dependencies](#run-locally).
 
-The [suffix benchmark](src/suffix-benchmark.js) compares each original URL with the complete link generated by the default URLForge mode, including `https://uf.do#`.
+The [suffix benchmark](src/suffix-benchmark.js) compares each original URL with the complete link generated in Standard mode, including `https://uf.do#`.
 
 ```sh
 npm run benchmark:suffix -- --base 'https://uf.do#'
@@ -700,7 +700,7 @@ In v1.1.0, the default selector was called Automatic. Compared with [v1.0.1](htt
 
 ### Automatic compared with standalone ha.mr
 
-This v1.1.0 comparison applies to the ASCII selector used by the default URLForge mode today.
+This v1.1.0 comparison applies to the ASCII selector used by Standard mode today.
 
 In a separate evaluation of 13,052 public URLs from Hacker News and the Ada URL dataset, Automatic restored every destination. The mean copied link length was 36.07 characters. The comparison below includes only the 12,443 URLs that also round-tripped exactly with standalone ha.mr using its original 84-symbol ASCII alphabet. Both prefixes were 14 characters long and confirmation was off.
 
@@ -722,6 +722,16 @@ npm run dev
 ```
 
 Run `npm test` to check the code and `npm run build` to generate the static site in `dist/`. For a custom short domain, set `PUBLIC_SHORT_URL_BASE` in `.env` before building. See [the example configuration](.env.example).
+
+## Browser extension
+
+The URLForge extension shortens the page you are on without sending its address anywhere. It is coming to the Chrome Web Store and Firefox Add-ons.
+
+- **Keyboard:** press `Alt+U` (`Command+Shift+U` on macOS) to copy a short link to the current page. The icon shows a check mark when it is ready to paste.
+- **Toolbar:** select the icon to see the link, change the mode or create a QR code. Turn off **Start with the current page** to open an empty field and paste any address.
+- **Context menu:** right-click a link or a page to copy its short link directly.
+
+It uses the same codec and QR generator as the site, offers the same two modes, and keeps its own preferences. It has no access to page contents and can read the current address only when you open it or use its menu.
 
 ## Credits and license
 

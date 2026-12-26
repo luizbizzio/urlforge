@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "URLForge",
+  "description": "Shorten the current page into a self-contained uf.do link. Compressed locally, with no account and no database.",
+  "homepage_url": "https://uf.do/",
+  "minimum_chrome_version": "116",
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "action": {
+    "default_title": "URLForge: shorten this page",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "commands": {
+    "copy-page": {
+      "description": "Copy a short link to this page",
+      "suggested_key": {
+        "default": "Alt+U",
+        "mac": "Command+Shift+U"
+      }
+    }
+  },
+  "permissions": ["activeTab", "clipboardWrite", "contextMenus", "offscreen", "storage"]
+}

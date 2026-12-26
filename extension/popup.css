@@ -1,0 +1,49 @@
+/* Layout only. Colors, type, fields, and buttons come from the site styles. */
+:root { scrollbar-gutter: auto; }
+/* Chrome gives extension pages its own body font and size. */
+body { width: 380px; font-family: inherit; font-size: 1rem; }
+main { padding: 14px 16px 8px; }
+
+.popup-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--rule);
+}
+.popup-header .brand { font-size: 19px; }
+.popup-header .brand-mark { width: 28px; height: 28px; border-radius: 6px; }
+
+.popup-label { margin: 0; font-size: 14px; font-weight: 750; letter-spacing: -.02em; }
+.field-heading { min-height: 20px; margin: 0 0 7px; }
+.field-heading label { font-size: 14px; }
+#result { margin-top: 14px; }
+#use-page-button { min-height: 0; }
+#savings { color: var(--muted); font-size: 12px; }
+
+#url-input {
+  width: 100%;
+  min-height: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--field);
+  color: var(--ink);
+  font: 400 13px/20px var(--mono);
+  text-overflow: ellipsis;
+}
+#url-input::placeholder { color: #a89585; }
+#short-url { min-height: 0; padding: 9px 11px; font-size: 13px; line-height: 1.5; resize: none; }
+.button-row { margin-top: 10px; }
+#copy-button { flex: 1; }
+
+.confirmation-option { min-height: 30px; margin: 0; }
+main > label:first-of-type { margin-top: 8px; }
+.popup-qr { display: flex; gap: 14px; align-items: center; margin-top: 12px; }
+.popup-qr #qr-preview { width: 132px; height: 132px; }
+.popup-qr-actions { display: grid; flex: 1; grid-template-columns: 1fr 1fr; gap: 8px; }
+.popup-qr-actions .switch { grid-column: 1 / -1; }
+.popup-qr-actions .switch label { padding: 6px; }
+.popup-qr-actions .button { padding-inline: 6px; }
+.status { padding: 10px 16px; }

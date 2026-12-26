@@ -8,7 +8,7 @@ import { INPUT_URL_MAX_BYTES, QR_MAX_LINK_CHARACTERS, resolvePublicConfig } from
 import { createQrArtifacts, createQrModel, QrCodeError, renderQrPngBlob } from "../src/web/qr.js";
 import { resolvePayloadFragment } from "../src/web/redirect.js";
 import { readShortcutDestination } from "../src/web/shortcut.js";
-import { createCompressionResult, UrlInputError, validateDestination, withLinkConfirmation } from "../src/web/url-service.js";
+import { compareModes, createCompressionResult, UrlInputError, validateDestination, withLinkConfirmation } from "../src/web/url-service.js";
 
 const localLocation = { origin: "http://localhost:5173", href: "http://localhost:5173/" };
 
@@ -93,6 +93,23 @@ test("codec modes preserve the complete URL and Automatic picks the smallest res
     const result = createCompressionResult(signed, base, mode);
     assert.equal(resolvePayloadFragment(new URL(result.shortUrl).hash).destination, signed);
   }
+});
+
+test("comparison matches each mode compressed on its own and reports URLs ha.mr cannot keep", () => {
+  const base = "https://uf.do#";
+  const url = "https://en.wikipedia.org/wiki/List_of_Internet_top-level_domains";
+  const links = compareModes(url, base);
+  assert.deepEqual(Object.keys(links), ["auto", "unicode", "hamr"]);
+  for (const [mode, link] of Object.entries(links)) {
+    const { trace, compressionMs, ...fields } = link;
+    const { trace: _, ...expected } = createCompressionResult(url, base, mode);
+    assert.deepEqual(fields, expected, mode);
+    assert.ok(Number.isFinite(compressionMs) && compressionMs >= 0, mode);
+  }
+  assert.ok(links.unicode.compressionMs >= links.auto.compressionMs);
+  const unsupported = compareModes("https://example.com/a?x=%2f&x=&flag#", base);
+  assert.equal(unsupported.hamr, null);
+  assert.ok(unsupported.auto.shortUrl);
 });
 
 test("URL validation rejects invalid and non-HTTP(S) destinations", () => {

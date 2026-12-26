@@ -52,9 +52,15 @@
           <img class="brand-mark" src="/brand-forge.png" width="40" height="40" alt="">
           <span>URL<strong>Forge</strong></span>
         </a>
-        <a class="github-link" href="https://github.com/luizbizzio/urlforge" aria-label="View URLForge on GitHub" title="GitHub">
-          <img src="/github.svg" width="22" height="22" alt="">
-        </a>
+        <nav class="header-links" aria-label="URLForge elsewhere">
+          <!-- Replace EXTENSION_ID and remove hidden once the extension is published. -->
+          <a class="header-link" href="https://chromewebstore.google.com/detail/EXTENSION_ID" aria-label="Get the URLForge Chrome extension" title="Chrome extension" hidden>
+            <img src="/extension.svg" width="22" height="22" alt="">
+          </a>
+          <a class="header-link" href="https://github.com/luizbizzio/urlforge" aria-label="View URLForge on GitHub" title="GitHub">
+            <img src="/github.svg" width="22" height="22" alt="">
+          </a>
+        </nav>
       </header>
 
       <main class="site-main">
@@ -84,15 +90,14 @@
                     <button class="button primary" type="submit">Compress link</button>
                     <button class="button secondary" id="clear-button" type="button">Clear</button>
                   </div>
-                  <div class="codec-tools">
-                    <label id="codec-option" class="codec-control" for="codec">
-                      <span>Mode</span>
-                      <select id="codec" autocomplete="off">
-                        <option value="auto" selected>URLForge</option>
-                        <option value="unicode">URLForge Unicode</option>
-                        <option value="hamr">ha.mr</option>
-                      </select>
-                    </label>
+                  <div class="mode-tools">
+                    <div id="mode-option" class="mode-control" role="radiogroup" aria-labelledby="mode-label">
+                      <span id="mode-label">Mode</span>
+                      <div class="switch">
+                        <label><input type="radio" name="mode" value="auto" autocomplete="off" checked>Standard</label>
+                        <label><input type="radio" name="mode" value="unicode" autocomplete="off">Unicode</label>
+                      </div>
+                    </div>
                     <button class="text-button" id="example-button" type="button">Try an example</button>
                   </div>
                 </div>
@@ -107,7 +112,7 @@
                   <button class="text-button shortcut-edit" id="edit-shortcut-button" type="button" hidden>Edit original URL</button>
                 </div>
                 <textarea id="short-url" readonly rows="2" spellcheck="false" aria-labelledby="result-title"></textarea>
-                <p id="unicode-note" hidden>Some apps expand Unicode links into longer percent-encoded URLs. For wider compatibility, choose URLForge.</p>
+                <p id="unicode-note" hidden>Some apps expand Unicode links into longer percent-encoded URLs. For wider compatibility, choose Standard.</p>
                 <dl class="metrics">
                   <div><dt>Final link</dt><dd id="final-chars"></dd></div>
                   <div><dt>Savings</dt><dd id="saved-chars"></dd></div>
@@ -117,6 +122,7 @@
                   <button class="button primary" id="copy-button" type="button">Copy</button>
                   <button class="button secondary" id="open-button" type="button">Open</button>
                   <button class="button secondary" id="qr-button" type="button">QR code</button>
+                  <button class="button secondary" id="compare-button" type="button" aria-expanded="false" aria-controls="compare">Compare</button>
                 </div>
                 <p id="qr-limit-message" class="inline-message" hidden></p>
               </section>
@@ -139,6 +145,17 @@
             </div>
           </section>
 
+          <section id="compare" class="compare-card" aria-labelledby="compare-title" hidden>
+            <h2 id="compare-title">Compare</h2>
+            <p>The same URL in both URLForge modes and in ha.mr, an open-source codec by p2r3. Times are measured on your device.</p>
+            <ul>
+              <li data-compare="original"><strong>Original</strong> <span></span><div class="compare-bar"></div> <code dir="ltr"></code> <small></small></li>
+              <li data-compare="auto"><strong>URLForge Standard</strong> <span></span><div class="compare-bar"></div> <code dir="ltr"></code> <small></small></li>
+              <li data-compare="unicode"><strong>URLForge Unicode</strong> <span></span><div class="compare-bar"></div> <code dir="ltr"></code> <small></small></li>
+              <li data-compare="hamr"><strong>ha.mr</strong> <span></span><div class="compare-bar"></div> <code dir="ltr"></code> <small></small></li>
+            </ul>
+          </section>
+
           <section class="help" aria-labelledby="help-title">
             <h2 id="help-title">How URL compression works</h2>
             <details>
@@ -155,7 +172,7 @@
             </details>
             <details>
               <summary>Which mode should I choose?</summary>
-              <p>URLForge compares several formats, including ha.mr, and picks the shortest ASCII link it finds. URLForge Unicode packs the same result into fewer visible characters. Choose ha.mr to use that codec alone.</p>
+              <p>Standard works everywhere. It tries several formats, including ha.mr, and picks the shortest ASCII link it finds. Unicode packs the same result into fewer visible characters, but some apps expand it. After you compress a link, select Compare to see how each one did.</p>
             </details>
           </section>
         </section>

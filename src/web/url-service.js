@@ -74,3 +74,26 @@ export function createCompressionResult(input, shortUrlBase, mode = "auto", { as
     trace: encoded.trace
   };
 }
+
+// Compress the same URL in each mode and in ha.mr alone, and keep the run with
+// the median time. Unicode is Standard plus one step, so both share a run and
+// cache effects cannot make the longer path look faster. Long URLs run less.
+export function compareModes(input, shortUrlBase) {
+  const runs = { auto: [], unicode: [], hamr: [] };
+  const stop = performance.now() + 100;
+  do {
+    const auto = createCompressionResult(input, shortUrlBase, "auto", { measureTime: true });
+    const start = performance.now();
+    const payload = encodeUnicodeFragment(auto.payload);
+    const compressionMs = auto.compressionMs + performance.now() - start;
+    runs.auto.push(auto);
+    runs.unicode.push({ ...auto, payload, payloadCharacters: Array.from(payload).length, compressionMs, ...linkFields(payload, auto.originalCharacters, shortUrlBase, false) });
+    try { runs.hamr?.push(createCompressionResult(input, shortUrlBase, "hamr", { measureTime: true })); }
+    catch (error) {
+      if (error?.code !== "HAMR_UNSUPPORTED") throw error;
+      runs.hamr = null;
+    }
+  } while (runs.auto.length < 5 && performance.now() < stop);
+  const median = results => results && results.sort((a, b) => a.compressionMs - b.compressionMs)[results.length >> 1];
+  return { auto: median(runs.auto), unicode: median(runs.unicode), hamr: median(runs.hamr) };
+}
