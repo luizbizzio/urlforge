@@ -5,7 +5,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 
 import { INPUT_URL_MAX_BYTES, QR_MAX_LINK_CHARACTERS, resolvePublicConfig } from "../src/web/config.js";
-import { CHROME_STORE_URL, extensionStoreUrl, FIREFOX_STORE_URL } from "../src/web/extension-link.js";
+import { CHROME_STORE_URL, extensionStore, FIREFOX_STORE_URL } from "../src/web/extension-link.js";
 import { createQrArtifacts, createQrModel, QrCodeError, renderQrPngBlob } from "../src/web/qr.js";
 import { resolvePayloadFragment } from "../src/web/redirect.js";
 import { readShortcutDestination } from "../src/web/shortcut.js";
@@ -240,8 +240,10 @@ test("QR is blocked above the 2000-character product limit", () => {
 });
 
 test("the extension link opens the store for the visitor's browser and works without JavaScript", () => {
-  assert.equal(extensionStoreUrl("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"), FIREFOX_STORE_URL);
-  assert.equal(extensionStoreUrl("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"), CHROME_STORE_URL);
+  assert.deepEqual(extensionStore("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"), { url: FIREFOX_STORE_URL, label: "Add to Firefox" });
+  const chrome = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+  assert.deepEqual(extensionStore(chrome), { url: CHROME_STORE_URL, label: "Add to Chrome" });
+  assert.deepEqual(extensionStore(`${chrome} Edg/140.0.0.0`), { url: CHROME_STORE_URL, label: "Get the extension" });
   for (const page of ["index.html", "privacy.html"]) {
     const html = readFileSync(new URL(`../${page}`, import.meta.url), "utf8");
     assert.ok(html.includes(`id="extension-link" href="${CHROME_STORE_URL}"`), page);

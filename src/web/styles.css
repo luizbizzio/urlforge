@@ -84,6 +84,15 @@ button:disabled { cursor: not-allowed; opacity: .52; }
   border: 1px solid var(--rule);
   border-radius: 8px;
 }
+.extension-link {
+  grid-auto-flow: column;
+  gap: 8px;
+  width: auto;
+  padding-inline: 10px 14px;
+  font-weight: 650;
+  text-decoration: none;
+  white-space: nowrap;
+}
 .header-link:hover { background: var(--tint); border-color: var(--accent); }
 select {
   min-height: 38px;
@@ -273,7 +282,7 @@ footer a:hover { text-decoration: underline; }
   border-top: 1px solid var(--rule);
   padding-top: 26px;
 }
-.help h2 { grid-row: span 4; margin: 0 0 15px; font: 700 25px/1.15 var(--display); letter-spacing: -.045em; }
+.help h2 { grid-row: span 5; margin: 0 0 15px; font: 700 25px/1.15 var(--display); letter-spacing: -.045em; }
 .help details { border-bottom: 1px solid var(--rule); }
 .help summary { cursor: pointer; padding: 13px 0; font-weight: 700; }
 .help summary::marker { color: var(--accent); }
@@ -367,4 +376,14 @@ footer a:hover { text-decoration: underline; }
   .qr-card { grid-template-columns: 1fr; }
   #qr-preview { grid-column: auto; grid-row: auto; }
   .result-actions .button { padding-inline: 8px; }
+}
+
+@media (max-width: 550px) {
+  .extension-link { width: 40px; padding: 0; }
+  .extension-link span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+
+/* Phones and tablets cannot install the desktop extension. */
+@media (hover: none) and (pointer: coarse) {
+  .extension-link { display: none; }
 }
