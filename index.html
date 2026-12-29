@@ -53,8 +53,7 @@
           <span>URL<strong>Forge</strong></span>
         </a>
         <nav class="header-links" aria-label="URLForge elsewhere">
-          <!-- Replace EXTENSION_ID and remove hidden once the extension is published. -->
-          <a class="header-link" href="https://chromewebstore.google.com/detail/EXTENSION_ID" aria-label="Get the URLForge Chrome extension" title="Chrome extension" hidden>
+          <a class="header-link" id="extension-link" href="https://chromewebstore.google.com/detail/urlforge/ngjghcoldjcaakiiplbeihchaejcahhl" aria-label="Get the URLForge browser extension" title="Browser extension">
             <img src="/extension.svg" width="22" height="22" alt="">
           </a>
           <a class="header-link" href="https://github.com/luizbizzio/urlforge" aria-label="View URLForge on GitHub" title="GitHub">
@@ -201,6 +200,7 @@
         <a href="https://github.com/luizbizzio/urlforge">GitHub</a>
       </footer>
     </div>
+    <script type="module" src="/src/web/extension-link.js"></script>
     <script type="module" src="/src/web/app.js"></script>
   </body>
 </html>

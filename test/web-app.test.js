@@ -5,6 +5,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 
 import { INPUT_URL_MAX_BYTES, QR_MAX_LINK_CHARACTERS, resolvePublicConfig } from "../src/web/config.js";
+import { CHROME_STORE_URL, extensionStoreUrl, FIREFOX_STORE_URL } from "../src/web/extension-link.js";
 import { createQrArtifacts, createQrModel, QrCodeError, renderQrPngBlob } from "../src/web/qr.js";
 import { resolvePayloadFragment } from "../src/web/redirect.js";
 import { readShortcutDestination } from "../src/web/shortcut.js";
@@ -236,4 +237,14 @@ test("QR SVG and PNG are generated locally from the exact short URL", async () =
 test("QR is blocked above the 2000-character product limit", () => {
   assert.equal(QR_MAX_LINK_CHARACTERS, 2000);
   assert.throws(() => createQrModel("x".repeat(QR_MAX_LINK_CHARACTERS + 1)), error => error instanceof QrCodeError && error.code === "QR_TOO_LONG");
+});
+
+test("the extension link opens the store for the visitor's browser and works without JavaScript", () => {
+  assert.equal(extensionStoreUrl("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"), FIREFOX_STORE_URL);
+  assert.equal(extensionStoreUrl("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"), CHROME_STORE_URL);
+  for (const page of ["index.html", "privacy.html"]) {
+    const html = readFileSync(new URL(`../${page}`, import.meta.url), "utf8");
+    assert.ok(html.includes(`id="extension-link" href="${CHROME_STORE_URL}"`), page);
+    assert.ok(html.includes("/src/web/extension-link.js"), page);
+  }
 });

@@ -2,7 +2,7 @@
   <h1>URLForge</h1>
   <p><strong>Shorten URLs locally in your browser.</strong></p>
   <p>Long links, less space. Every compressed link carries its own destination.<br />No account, no database and no server-side URL lookup.</p>
-  <a href="https://uf.do/"><strong>Visit uf.do</strong></a> · <a href="https://uf.do/privacy">Privacy</a> · <a href="https://github.com/luizbizzio/urlforge/issues">Feedback</a>
+  <a href="https://uf.do/"><strong>Visit uf.do</strong></a> · <a href="https://chromewebstore.google.com/detail/urlforge/ngjghcoldjcaakiiplbeihchaejcahhl">Chrome extension</a> · <a href="https://addons.mozilla.org/firefox/addon/urlforge/">Firefox extension</a> · <a href="https://uf.do/privacy">Privacy</a> · <a href="https://github.com/luizbizzio/urlforge/issues">Feedback</a>
   <br /><br />
   <a href="LICENSE"><img src="https://img.shields.io/github/license/luizbizzio/urlforge?style=flat-square" alt="License" /></a>
   <img src="https://img.shields.io/badge/processing-local-2ea44f?style=flat-square" alt="Local processing" />
@@ -13,7 +13,7 @@
 
   <a href="https://uf.do/"><img src="assets/urlforge-cover.png" alt="URLForge website preview" width="100%" /></a>
 
-**Using URLForge** · [Quick start](#the-shortest-way-to-shorten-a-link) · [Choose a mode](#choose-a-mode) · [Privacy](#what-about-privacy) · [Run locally](#run-locally)
+**Using URLForge** · [Quick start](#the-shortest-way-to-shorten-a-link) · [Browser extension](#browser-extension) · [Choose a mode](#choose-a-mode) · [Privacy](#what-about-privacy) · [Run locally](#run-locally)
 
 **Inside the codec** · [Architecture](#how-compression-works) · [Output alphabets](#output-alphabets) · [Candidate selection](#candidate-selection) · [Base32768](#how-unicode-mode-works) · [Decoding](#decoding-a-link)
 
@@ -41,6 +41,16 @@ Prefer the usual way? Open [uf.do](https://uf.do/), paste your URL and select **
 
 > [!TIP]
 > For sensitive URLs, use the form on the home page. The address bar shortcut sends the original address up to its fragment as part of the request to the hosting provider. The form keeps the original URL inside your browser during compression.
+
+## Browser extension
+
+The URLForge extension shortens the page you are on without sending its address anywhere. Get it from the [Chrome Web Store](https://chromewebstore.google.com/detail/urlforge/ngjghcoldjcaakiiplbeihchaejcahhl) or [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/urlforge/).
+
+- **Keyboard:** press `Alt+U` (`Command+Shift+U` on macOS) to copy a short link to the current page. The icon shows a check mark when it is ready to paste.
+- **Toolbar:** select the icon to see the link, change the mode or create a QR code. Turn off **Start with the current page** to open an empty field and paste any address.
+- **Context menu:** right-click a link or a page to copy its short link directly.
+
+It uses the same codec and QR generator as the site, offers the same two modes, and keeps its own preferences. It has no access to page contents and can read the current address only when you open it or use its menu.
 
 ## More than a shorter link
 
@@ -722,16 +732,6 @@ npm run dev
 ```
 
 Run `npm test` to check the code and `npm run build` to generate the static site in `dist/`. For a custom short domain, set `PUBLIC_SHORT_URL_BASE` in `.env` before building. See [the example configuration](.env.example).
-
-## Browser extension
-
-The URLForge extension shortens the page you are on without sending its address anywhere. It is coming to the Chrome Web Store and Firefox Add-ons.
-
-- **Keyboard:** press `Alt+U` (`Command+Shift+U` on macOS) to copy a short link to the current page. The icon shows a check mark when it is ready to paste.
-- **Toolbar:** select the icon to see the link, change the mode or create a QR code. Turn off **Start with the current page** to open an empty field and paste any address.
-- **Context menu:** right-click a link or a page to copy its short link directly.
-
-It uses the same codec and QR generator as the site, offers the same two modes, and keeps its own preferences. It has no access to page contents and can read the current address only when you open it or use its menu.
 
 ## Credits and license
 
