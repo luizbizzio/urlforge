@@ -1,0 +1,42 @@
+name: Link does not open the right page
+description: A short link fails or opens a different address.
+labels:
+  - bug
+body:
+  - type: textarea
+    id: link
+    attributes:
+      label: Short link
+      description: '**Do not post private addresses.** An example that fails the same way is enough.'
+    validations:
+      required: true
+  - type: input
+    id: expected
+    attributes:
+      label: Address it should open
+      placeholder: https://example.com/page?id=1
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      multiple: true
+      options:
+        - Standard
+        - Unicode
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: App where you pasted it
+      description: Some apps change Unicode links.
+      placeholder: WhatsApp, Discord, email
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and device
+      placeholder: Chrome 143 on Windows 11, or Safari on an iPhone
+    validations:
+      required: true

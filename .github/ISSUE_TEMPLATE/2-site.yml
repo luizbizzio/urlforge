@@ -1,0 +1,30 @@
+name: Problem with the site or extension
+description: Something else does not work.
+labels:
+  - bug
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected and what happened instead. Screenshots help.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where?
+      multiple: true
+      options:
+        - The site, uf.do
+        - Extension from the Chrome Web Store
+        - Extension from Firefox Add-ons
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and device
+      placeholder: Chrome 143 on Windows 11, or Safari on an iPhone
+    validations:
+      required: true
